@@ -6,9 +6,14 @@ instead of the old ``importlib.reload`` + ``os.environ`` pattern.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
 from db_monitor.core.config import AppSettings
 
@@ -66,6 +71,27 @@ def test_config_loads_secret_files_in_production(
     monkeypatch.setenv("POSTGRES_URL_FILE", str(postgres_url_file))
     monkeypatch.setenv("JWT_SECRET_FILE", str(jwt_secret_file))
     monkeypatch.setenv("JWT_SECRET_NEXT_FILE", str(jwt_secret_next_file))
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name(
+        [x509.NameAttribute(NameOID.COMMON_NAME, "localhost")]
+    )
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(datetime.now(timezone.utc))
+        .not_valid_after(datetime.now(timezone.utc))
+        .add_extension(
+            x509.BasicConstraints(ca=True, path_length=None), critical=True
+        )
+        .sign(key, hashes.SHA256())
+    )
+    (tmp_path / "kafka_ca.pem").write_bytes(
+        cert.public_bytes(serialization.Encoding.PEM)
+    )
+    monkeypatch.setenv("KAFKA_SSL_CAFILE", str(tmp_path / "kafka_ca.pem"))
 
     config = _build_settings_from_env(monkeypatch)
 
@@ -98,6 +124,27 @@ def test_config_rejects_missing_jwt_secret_in_production(
     monkeypatch.delenv("JWT_SECRET_NEXT", raising=False)
     monkeypatch.delenv("JWT_SECRET_NEXT_FILE", raising=False)
     monkeypatch.setenv("POSTGRES_URL_FILE", str(postgres_url_file))
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name(
+        [x509.NameAttribute(NameOID.COMMON_NAME, "localhost")]
+    )
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(datetime.now(timezone.utc))
+        .not_valid_after(datetime.now(timezone.utc))
+        .add_extension(
+            x509.BasicConstraints(ca=True, path_length=None), critical=True
+        )
+        .sign(key, hashes.SHA256())
+    )
+    (tmp_path / "kafka_ca.pem").write_bytes(
+        cert.public_bytes(serialization.Encoding.PEM)
+    )
+    monkeypatch.setenv("KAFKA_SSL_CAFILE", str(tmp_path / "kafka_ca.pem"))
 
     with pytest.raises(
         ValueError,
@@ -179,6 +226,27 @@ def test_config_reports_missing_secret_file_with_remediation(
     monkeypatch.delenv("JWT_SECRET", raising=False)
     monkeypatch.setenv("POSTGRES_URL_FILE", str(postgres_url_file))
     monkeypatch.setenv("JWT_SECRET_FILE", str(tmp_path / "missing_jwt_secret"))
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name(
+        [x509.NameAttribute(NameOID.COMMON_NAME, "localhost")]
+    )
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(datetime.now(timezone.utc))
+        .not_valid_after(datetime.now(timezone.utc))
+        .add_extension(
+            x509.BasicConstraints(ca=True, path_length=None), critical=True
+        )
+        .sign(key, hashes.SHA256())
+    )
+    (tmp_path / "kafka_ca.pem").write_bytes(
+        cert.public_bytes(serialization.Encoding.PEM)
+    )
+    monkeypatch.setenv("KAFKA_SSL_CAFILE", str(tmp_path / "kafka_ca.pem"))
 
     with pytest.raises(
         ValueError,

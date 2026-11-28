@@ -43,10 +43,10 @@ class BrokerSettings:
     """Default Kafka bootstrap server(s). Default: kafka:9092."""
     kafka_security_protocol: str = field(
         default_factory=lambda: os.getenv(
-            "KAFKA_SECURITY_PROTOCOL", "PLAINTEXT"
+            "KAFKA_SECURITY_PROTOCOL", "SASL_SSL"
         ).upper()
     )
-    """Kafka security protocol: PLAINTEXT, SSL, SASL_SSL, etc. Default: PLAINTEXT."""
+    """Kafka security protocol: PLAINTEXT, SSL, SASL_SSL, etc. Default: SASL_SSL."""
     kafka_ssl_cafile: str | None = field(
         default_factory=lambda: os.getenv("KAFKA_SSL_CAFILE")
     )
@@ -76,11 +76,9 @@ class BrokerSettings:
 
     # --- RabbitMQ ---
     rabbitmq_url: str | None = field(
-        default_factory=lambda: get_env_or_file(
-            "RABBITMQ_URL", "amqp://guest:guest@localhost/"
-        )
+        default_factory=lambda: get_env_or_file("RABBITMQ_URL")
     )
-    """RabbitMQ connection URL (supports _FILE variant). Default: local AMQP."""
+    """RabbitMQ connection URL (supports _FILE variant). No default."""
     rabbitmq_queue: str = field(
         default_factory=lambda: os.getenv("RABBITMQ_QUEUE", "db-monitor-events")
     )

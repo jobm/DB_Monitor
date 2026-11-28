@@ -39,6 +39,11 @@ class RabbitMQConsumerAdapter:
     async def start(self) -> None:
         import aio_pika
 
+        if not self._connection_url.startswith("amqps://"):
+            raise ValueError(
+                "RabbitMQ connection URL must use amqps:// scheme "
+                "(TLS). Set RABBITMQ_URL to an amqps:// connection string."
+            )
         self._connection = await aio_pika.connect_robust(
             self._connection_url
         )
@@ -126,6 +131,11 @@ class RabbitMQDeadLetterPublisher:
     async def start(self) -> None:
         import aio_pika
 
+        if not self._connection_url.startswith("amqps://"):
+            raise ValueError(
+                "RabbitMQ connection URL must use amqps:// scheme "
+                "(TLS). Set RABBITMQ_URL to an amqps:// connection string."
+            )
         self._connection = await aio_pika.connect_robust(
             self._connection_url
         )

@@ -68,6 +68,25 @@ def _validate_app_settings(settings) -> None:
         if not os.getenv("ALLOW_BOOTSTRAP"):
             settings.auth.allow_bootstrap = False
 
+        # Kafka security protocol
+        if settings.broker.kafka_security_protocol == "PLAINTEXT":
+            config_error(
+                "KAFKA_SECURITY_PROTOCOL=PLAINTEXT is forbidden in production.",
+                hint=(
+                    "Set KAFKA_SECURITY_PROTOCOL=SASL_SSL or SSL with mTLS. "
+                    "Never run Kafka without encryption and authentication in prod."
+                ),
+            )
+        if settings.broker.kafka_security_protocol in ("SSL", "SASL_SSL"):
+            if not settings.broker.kafka_ssl_cafile:
+                config_error(
+                    "KAFKA_SSL_CAFILE is required when using SSL/SASL_SSL.",
+                    hint=(
+                        "Mount a trusted CA certificate and set "
+                        "KAFKA_SSL_CAFILE (or KAFKA_SSL_CAFILE_FILE)."
+                    ),
+                )
+
     # Observability
     if settings.observability.otel_exporter not in {"otlp", "console"}:
         config_error(
@@ -124,6 +143,38 @@ def _validate_app_settings(settings) -> None:
             f"Invalid MESSAGE_BROKER='{settings.broker.message_broker}'.",
             hint="Use one of: kafka, rabbitmq.",
         )
+
+    # RabbitMQ URL required when rabbitmq is the selected broker
+    if settings.broker.message_broker == "rabbitmq":
+        if not settings.broker.rabbitmq_url:
+            config_error(
+                "RABBITMQ_URL is required when MESSAGE_BROKER=rabbitmq.",
+                hint=(
+                    "Set RABBITMQ_URL or RABBITMQ_URL_FILE to an explicit "
+                    "connection string (e.g. amqps://user:pass@host:5672/)."
+                ),
+            )
+        if "guest:guest" in settings.broker.rabbitmq_url:
+            config_error(
+                "RABBITMQ_URL must not use default guest:guest credentials.",
+                hint=(
+                    "Create a dedicated RabbitMQ user and use its credentials "
+                    "in RABBITMQ_URL."
+                ),
+            )
+
+    # Production hardening for RabbitMQ
+    if settings.env in {"production", "prod"}:
+        if settings.broker.message_broker == "rabbitmq":
+            if not settings.broker.rabbitmq_url.startswith("amqps://"):
+                config_error(
+                    "RABBITMQ_URL must use amqps:// scheme in production.",
+                    hint=(
+                        "Set RABBITMQ_URL to an amqps:// connection string "
+                        "with TLS encryption enabled."
+                    ),
+                )
+
     if settings.broker.rabbitmq_prefetch_count <= 0:
         config_error(
             "RABBITMQ_PREFETCH_COUNT must be greater than zero.",

@@ -27,6 +27,13 @@ class KafkaConsumerAdapter:
         self._consumer: AIOKafkaConsumer | None = None
 
     async def start(self) -> None:
+        protocol = settings.broker.kafka_security_protocol
+        if protocol in ("SSL", "SASL_SSL") and settings.broker.kafka_ssl_context is None:
+            raise ValueError(
+                f"Kafka security protocol '{protocol}' requires an SSL context, "
+                "but kafka_ssl_context is None. Set KAFKA_SSL_CAFILE (or "
+                "KAFKA_SSL_CAFILE_FILE) before startup."
+            )
         consumer_kwargs = {
             "bootstrap_servers": self._bootstrap_servers,
             "group_id": self._consumer_group,
@@ -125,6 +132,13 @@ class KafkaDeadLetterPublisher:
         self._producer: AIOKafkaProducer | None = None
 
     async def start(self) -> None:
+        protocol = settings.broker.kafka_security_protocol
+        if protocol in ("SSL", "SASL_SSL") and settings.broker.kafka_ssl_context is None:
+            raise ValueError(
+                f"Kafka security protocol '{protocol}' requires an SSL context, "
+                "but kafka_ssl_context is None. Set KAFKA_SSL_CAFILE (or "
+                "KAFKA_SSL_CAFILE_FILE) before startup."
+            )
         self._producer = AIOKafkaProducer(
             bootstrap_servers=self._bootstrap_servers,
             security_protocol=settings.broker.kafka_security_protocol,
