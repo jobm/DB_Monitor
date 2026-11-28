@@ -658,6 +658,66 @@ def test_config_loads_tenant_cohort_slo_policies(
     ]
 
 
+def test_config_postgres_url_has_no_hardcoded_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POSTGRES_URL must not fall back to hardcoded postgres:postgres."""
+    monkeypatch.delenv("POSTGRES_URL", raising=False)
+    monkeypatch.delenv("POSTGRES_URL_FILE", raising=False)
+    monkeypatch.delenv("APP_ENV", raising=False)
+
+    config = _build_settings_from_env(monkeypatch)
+
+    assert config.db.postgres_url is None
+
+
+def test_config_rejects_missing_postgres_url_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Production must fail fast without explicit POSTGRES_URL."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(datetime.now(timezone.utc))
+        .not_valid_after(datetime.now(timezone.utc))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    cafile = tmp_path / "kafka_ca.pem"
+    cafile.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("POSTGRES_URL", raising=False)
+    monkeypatch.delenv("POSTGRES_URL_FILE", raising=False)
+    monkeypatch.setenv("JWT_SECRET", "test-secret-123456789012345678901234")
+    monkeypatch.setenv("KAFKA_SSL_CAFILE", str(cafile))
+
+    with pytest.raises(
+        ValueError,
+        match="POSTGRES_URL must be explicitly configured in production",
+    ):
+        _build_settings_from_env(monkeypatch)
+
+
+def test_config_allows_missing_postgres_url_in_development(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-production allows POSTGRES_URL to be unset."""
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("POSTGRES_URL", raising=False)
+    monkeypatch.delenv("POSTGRES_URL_FILE", raising=False)
+
+    config = _build_settings_from_env(monkeypatch)
+
+    assert config.db.postgres_url is None
+
+
 def test_config_rejects_invalid_slo_availability_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

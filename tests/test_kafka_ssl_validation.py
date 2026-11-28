@@ -6,9 +6,14 @@ in KafkaConsumerAdapter.start() / KafkaDeadLetterPublisher.start().
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
 from db_monitor.core.config import AppSettings
 from db_monitor.core.config_loader import config_error
@@ -33,9 +38,22 @@ def _reset_settings():
 
 
 def _write_cafile(tmp_path: Path) -> str:
-    """Write a dummy CA file and return its path."""
+    """Generate a real self-signed CA cert and return its path."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(datetime.now(timezone.utc))
+        .not_valid_after(datetime.now(timezone.utc))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
     cafile = tmp_path / "kafka_ca.pem"
-    cafile.write_text("-----BEGIN CERTIFICATE-----\ndummy\n", encoding="utf-8")
+    cafile.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     return str(cafile)
 
 
@@ -53,10 +71,13 @@ def test_config_defaults_to_sasl_ssl_in_non_production(
 
 def test_config_rejects_plaintext_in_production(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """KAFKA_SECURITY_PROTOCOL=PLAINTEXT must be forbidden in production."""
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT")
+    monkeypatch.setenv("POSTGRES_URL", "postgresql+asyncpg://user:pass@db:5432/postgres")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-123456789012345678901234")
 
     with pytest.raises(
         ValueError,
@@ -73,6 +94,8 @@ def test_config_requires_cafile_for_ssl_in_production(
     cafile = _write_cafile(tmp_path)
 
     monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("POSTGRES_URL", "postgresql+asyncpg://user:pass@db:5432/postgres")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-123456789012345678901234")
     monkeypatch.setenv("KAFKA_SECURITY_PROTOCOL", "SSL")
     monkeypatch.delenv("KAFKA_SSL_CAFILE", raising=False)
     monkeypatch.delenv("KAFKA_SSL_CAFILE_FILE", raising=False)
@@ -105,18 +128,23 @@ def test_config_allows_plaintext_in_development(
 
 def test_kafka_consumer_adapter_start_fails_without_ssl_context(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """KafkaConsumerAdapter.start() must fail fast when SSL context is None."""
+    from db_monitor.core.config import settings
+    from db_monitor.core.config import _get_settings
     from db_monitor.ingestion.brokers.kafka import KafkaConsumerAdapter
 
+    cafile = _write_cafile(tmp_path)
+
     monkeypatch.setenv("KAFKA_SECURITY_PROTOCOL", "SASL_SSL")
-    monkeypatch.delenv("KAFKA_SSL_CAFILE", raising=False)
-    monkeypatch.delenv("KAFKA_SSL_CAFILE_FILE", raising=False)
+    monkeypatch.setenv("KAFKA_SSL_CAFILE", cafile)
 
     # Rebuild settings so factory builds SSL context from env
-    from db_monitor.core.config import _get_settings
-
     _get_settings.cache_clear()
+
+    # Directly force kafka_ssl_context to None to simulate misconfiguration
+    settings.broker.kafka_ssl_context = None
 
     adapter = KafkaConsumerAdapter(
         bootstrap_servers="kafka:9092",
@@ -136,17 +164,23 @@ def test_kafka_consumer_adapter_start_fails_without_ssl_context(
 
 def test_kafka_dead_letter_publisher_start_fails_without_ssl_context(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """KafkaDeadLetterPublisher.start() must fail fast when SSL context is None."""
+    from db_monitor.core.config import settings
+    from db_monitor.core.config import _get_settings
     from db_monitor.ingestion.brokers.kafka import KafkaDeadLetterPublisher
 
+    cafile = _write_cafile(tmp_path)
+
     monkeypatch.setenv("KAFKA_SECURITY_PROTOCOL", "SASL_SSL")
-    monkeypatch.delenv("KAFKA_SSL_CAFILE", raising=False)
-    monkeypatch.delenv("KAFKA_SSL_CAFILE_FILE", raising=False)
+    monkeypatch.setenv("KAFKA_SSL_CAFILE", cafile)
 
-    from db_monitor.core.config import _get_settings
-
+    # Rebuild settings so factory builds SSL context from env
     _get_settings.cache_clear()
+
+    # Directly force kafka_ssl_context to None to simulate misconfiguration
+    settings.broker.kafka_ssl_context = None
 
     publisher = KafkaDeadLetterPublisher(
         bootstrap_servers="kafka:9092",

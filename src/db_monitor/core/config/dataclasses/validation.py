@@ -45,7 +45,7 @@ def _validate_app_settings(settings) -> None:
                 "DB_POOL_RECYCLE_SECONDS cannot be negative.",
                 hint="Use 0 to disable recycle behavior or a positive integer.",
             )
-        if settings.db.postgres_url == "postgresql+asyncpg://postgres:postgres@localhost:5437/postgres":
+        if not settings.db.postgres_url:
             config_error(
                 "POSTGRES_URL must be explicitly configured in production.",
                 hint="Set POSTGRES_URL or POSTGRES_URL_FILE to the real monitor database connection string.",

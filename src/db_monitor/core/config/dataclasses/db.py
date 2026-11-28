@@ -16,16 +16,14 @@ class DatabaseSettings:
     Every field maps to a ``DB_*`` / ``POSTGRES_*`` environment variable.
     """
 
-    postgres_url: str = field(
-        default_factory=lambda: normalize_postgres_url(
-            get_env_or_file(
-                "POSTGRES_URL",
-                "postgresql+asyncpg://postgres:postgres@localhost:5437/postgres",
-            )
-            or "postgresql+asyncpg://postgres:postgres@localhost:5437/postgres",
+    postgres_url: str | None = field(
+        default_factory=lambda: (
+            normalize_postgres_url(url)
+            if (url := get_env_or_file("POSTGRES_URL"))
+            else None
         )
     )
-    """Monitor database DSN. Default: local postgres on port 5437."""
+    """Monitor database DSN. No default; must be set via POSTGRES_URL or POSTGRES_URL_FILE."""
     sqlalchemy_echo: bool = field(
         default_factory=lambda: os.getenv("SQLALCHEMY_ECHO", "false").lower()
         == "true"

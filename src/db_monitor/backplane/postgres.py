@@ -26,6 +26,11 @@ from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
+if settings.db.postgres_url is None:
+    raise ValueError(
+        "POSTGRES_URL must be configured to use the Postgres backplane. "
+        "Set POSTGRES_URL or POSTGRES_URL_FILE before importing this module."
+    )
 BACKPLANE_DSN = settings.db.postgres_url.replace(
     "postgresql+asyncpg://",
     "postgresql://",

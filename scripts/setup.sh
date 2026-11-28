@@ -21,7 +21,7 @@ mkdir -p "$repo_root/secrets"
 if [ ! -f "$repo_root/secrets/monitor_postgres_url" ]; then
     echo "[-] Creating secrets/monitor_postgres_url..."
     printf '%s\n' \
-        'postgresql+asyncpg://postgres:postgres@postgres-monitor:5432/postgres' \
+        'postgresql+asyncpg://postgres@postgres-monitor:5432/postgres' \
         > "$repo_root/secrets/monitor_postgres_url"
 fi
 
@@ -36,7 +36,6 @@ if [ ! -f "$repo_root/.env" ]; then
     echo "[-] No .env found. Creating a default one..."
     cat > "$repo_root/.env" <<EOF
 KAFKA_BROKER=localhost:9093
-POSTGRES_URL=postgresql+asyncpg://postgres:postgres@localhost:5437/postgres
 ALLOW_BOOTSTRAP=true
 APP_ENV=development
 DB_SCHEMA_MODE=apply
