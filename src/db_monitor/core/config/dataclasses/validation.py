@@ -215,6 +215,13 @@ def _validate_app_settings(settings) -> None:
             hint="Use a positive rolling window such as 30.",
         )
 
+    # Consumer lag circuit breaker
+    if settings.consumer_pause_lag_threshold <= 0:
+        config_error(
+            "CONSUMER_PAUSE_LAG_THRESHOLD must be greater than zero.",
+            hint="Set a positive lag threshold such as 5000.",
+        )
+
     # Retention validations
     if settings.retention.cleanup_interval_seconds <= 0:
         config_error(

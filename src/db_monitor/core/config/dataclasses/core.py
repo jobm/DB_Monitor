@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 
 from db_monitor.core.config.dataclasses.auth_settings import AuthSettings
@@ -46,6 +47,15 @@ class AppSettings:
     """Max allowed consumer lag before /readyz fails. Default: 1000."""
     readiness_max_dlq_messages: int = 0
     """Max allowed DLQ messages before /readyz fails. Default: 0."""
+    consumer_pause_lag_threshold: int = 5000
+    """Consumer lag threshold at which consumption is paused.
+    When lag_total exceeds this, the consumer stops fetching new messages
+    until lag drops below the threshold. Default: 5000."""
+    max_slot_wal_keep_size: str | None = field(
+        default_factory=lambda: os.getenv("MAX_SLOT_WAL_KEEP_SIZE")
+    )
+    """max_slot_wal_keep_size setting for PostgreSQL replication slots.
+    Limits WAL retained by logical replication slots. Default: unset (no limit)."""
     slo_rolling_window_days: int = 30
     """SLO evaluation rolling window in days. Default: 30."""
     tenant_cohort_slo_policies: list[dict[str, object]] = field(default_factory=list)
