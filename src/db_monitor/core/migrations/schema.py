@@ -142,6 +142,16 @@ async def _apply_base_schema(
             replayed_at TIMESTAMPTZ
         )
         """,
+        # bootstrap_tokens (BootstrapToken) — single-use bootstrap tokens
+        """
+        CREATE TABLE IF NOT EXISTS bootstrap_tokens (
+            id SERIAL PRIMARY KEY,
+            token_hash VARCHAR(256) NOT NULL UNIQUE,
+            consumed BOOLEAN NOT NULL DEFAULT FALSE,
+            consumed_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """,
 
         # ── Tables with FK dependencies ─────────────────────────────────
         # events (KafkaEvent) — FK to monitored_tables

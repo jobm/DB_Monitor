@@ -13,7 +13,12 @@ from db_monitor.core.models.auth import (
 from db_monitor.core.models.base import Base
 from db_monitor.core.models.consumer import ConsumerCheckpoint, DeadLetterEvent
 from db_monitor.core.models.events import ColumnChange, KafkaEvent, KafkaEventLegacy
-from db_monitor.core.models.ops import ApiAuditLog, ApiAuditLogSpill, IngestionQuotaWindow
+from db_monitor.core.models.ops import (
+    ApiAuditLog,
+    ApiAuditLogSpill,
+    BootstrapToken,
+    IngestionQuotaWindow,
+)
 from db_monitor.core.models.schema import MonitoredColumn, MonitoredTable
 
 __all__ = [
@@ -21,6 +26,7 @@ __all__ = [
     "ApiAuditLogSpill",
     "ApiKey",
     "Base",
+    "BootstrapToken",
     "ColumnChange",
     "ConsumerCheckpoint",
     "CustomerJWTSecretState",

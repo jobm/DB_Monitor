@@ -59,3 +59,8 @@ class AuthSettings:
     )
     """Encryption secret for at-rest field encryption (supports _FILE variant).
     Required for encrypting checkpoint broker positions. No default."""
+    bootstrap_token: str | None = field(
+        default_factory=lambda: get_env_or_file("BOOTSTRAP_TOKEN")
+    )
+    """Single-use bootstrap token (supports _FILE variant).
+    Required when ALLOW_BOOTSTRAP=true; consumed on first use."""

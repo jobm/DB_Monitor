@@ -76,6 +76,30 @@ class ApiAuditLog(Base):
     )
 
 
+class BootstrapToken(Base):
+    """Single-use bootstrap token for the /auth/bootstrap endpoint.
+
+    A bootstrap token may be used exactly once to create the first
+    admin API key. After successful use it is marked consumed and
+    rejected on subsequent requests.
+    """
+
+    __tablename__ = "bootstrap_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    token_hash = Column(String(256), nullable=False, unique=True)
+    consumed = Column(Boolean, default=False, nullable=False)
+    consumed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        Index("ux_bootstrap_tokens_token_hash", "token_hash", unique=True),
+    )
+
+
 class ApiAuditLogSpill(Base):
     """Persistent spill table for audit logs that could not be flushed."""
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
 
@@ -12,8 +14,9 @@ from db_monitor.auth import (
     is_api_key_usable,
     require_admin_role,
 )
+from db_monitor.audit_log import audit_log_writer
 from db_monitor.core.config import settings
-from db_monitor.core.models import ApiKey
+from db_monitor.core.models import ApiAuditLog, ApiKey, BootstrapToken
 from db_monitor.extensions import AsyncSessionLocal
 from db_monitor.routes.auth.helpers import (
     api_key_response,
@@ -256,9 +259,13 @@ async def revoke_api_key(
 @keys_router.post("/auth/bootstrap")
 async def bootstrap_admin_key(
     owner_name: str,
+    bootstrap_token: str | None = Query(
+        default=None,
+        description="Single-use bootstrap token (BOOTSTRAP_TOKEN).",
+    ),
     ttl_days: int = Query(settings.auth.api_key_default_ttl_days, ge=1, le=3650),
 ):
-    """Create the first admin API key."""
+    """Create the first admin API key using a single-use bootstrap token."""
     if not settings.auth.allow_bootstrap:
         raise HTTPException(
             status_code=403,
@@ -269,40 +276,105 @@ async def bootstrap_admin_key(
             ),
         )
 
+    expected_token = settings.auth.bootstrap_token
+    if not expected_token:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Bootstrap is enabled but BOOTSTRAP_TOKEN is not "
+                "configured. Set BOOTSTRAP_TOKEN before enabling."
+            ),
+        )
+
+    if not bootstrap_token:
+        raise HTTPException(
+            status_code=400,
+            detail="bootstrap_token query parameter is required.",
+        )
+
+    # Constant-time token comparison
+    if not secrets.compare_digest(bootstrap_token, expected_token):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid bootstrap token.",
+        )
+
     async with AsyncSessionLocal() as session:  # type: ignore[type-var,attr-defined]
-        active_api_keys = await session.execute(
-            select(ApiKey).where(
-                ApiKey.is_active.is_(True),
-                ApiKey.revoked_at.is_(None),
-                or_(
-                    ApiKey.expires_at.is_(None),
-                    ApiKey.expires_at > utc_now(),
-                ),
+        async with session.begin():
+            # Check if any active API keys already exist
+            active_api_keys = await session.execute(
+                select(ApiKey).where(
+                    ApiKey.is_active.is_(True),
+                    ApiKey.revoked_at.is_(None),
+                    or_(
+                        ApiKey.expires_at.is_(None),
+                        ApiKey.expires_at > utc_now(),
+                    ),
+                )
             )
-        )
-        if active_api_keys.scalars().first() is not None:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Cannot bootstrap because the system already has "
-                    "active API keys. "
-                    "Create or rotate keys through /auth/keys instead."
-                ),
+            if active_api_keys.scalars().first() is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Cannot bootstrap because the system already has "
+                        "active API keys. "
+                        "Create or rotate keys through /auth/keys instead."
+                    ),
+                )
+
+            # Check if bootstrap token has already been consumed
+            token_row = await session.execute(
+                select(BootstrapToken).where(
+                    BootstrapToken.token_hash == get_api_key_hash(
+                        bootstrap_token
+                    )
+                )
             )
+            token_record = token_row.scalar_one_or_none()
+            if token_record is None:
+                # First time: create the token record
+                token_record = BootstrapToken(
+                    token_hash=get_api_key_hash(bootstrap_token),
+                    consumed=False,
+                )
+                session.add(token_record)
+                await session.flush()
+            elif token_record.consumed:
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        "Bootstrap token has already been consumed. "
+                        "Bootstrap can only be used once."
+                    ),
+                )
 
-        raw_key = generate_new_api_key()
-        key_hash = get_api_key_hash(raw_key)
+            raw_key = generate_new_api_key()
+            key_hash = get_api_key_hash(raw_key)
 
-        new_key = ApiKey(
-            key_hash=key_hash,
-            owner_name=owner_name,
-            role="admin",
-            is_active=True,
-            expires_at=build_api_key_expiration(ttl_days),
-        )
-        session.add(new_key)
-        await session.flush()
-        await session.commit()
+            new_key = ApiKey(
+                key_hash=key_hash,
+                owner_name=owner_name,
+                role="admin",
+                is_active=True,
+                expires_at=build_api_key_expiration(ttl_days),
+            )
+            session.add(new_key)
+            await session.flush()
+
+            # Mark the bootstrap token as consumed
+            token_record.consumed = True
+            token_record.consumed_at = utc_now()
+
+            # Audit log the bootstrap event
+            session.add(
+                ApiAuditLog(
+                    api_key_id=new_key.id,
+                    endpoint="/auth/bootstrap",
+                    method="POST",
+                    status_code=200,
+                    ip_address=None,
+                )
+            )
 
         return api_key_response(
             new_key,
