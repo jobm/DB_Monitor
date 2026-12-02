@@ -1,10 +1,16 @@
-"""Asynchronous buffering for API audit log persistence."""
+"""Asynchronous buffering for API audit log persistence.
+
+Sanitizes sensitive data (path parameters, query strings, IP addresses)
+before persistence to avoid leaking PII in audit logs.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
+import re
 from dataclasses import dataclass
 
 from sqlalchemy import text
@@ -25,10 +31,73 @@ logger = logging.getLogger(__name__)
 AUDIT_LOG_FLUSH_RETRIES = 3
 AUDIT_LOG_RETRY_DELAY_SECONDS = 0.1
 
+# Match UUIDs, hex strings, and numeric-only path segments
+_PATH_PARAM_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    r"|^[0-9a-fA-F]{32}$"
+    r"|^\d+$"
+)
+
+
+def _sanitize_endpoint(endpoint: str) -> str:
+    """Strip query strings and replace path parameters with placeholders.
+
+    Removes everything after ``?`` and replaces path segments that look
+    like IDs (UUIDs, hex strings, or numeric-only segments) with
+    ``{id}`` so that audit logs do not leak specific record identifiers.
+    """
+    # Strip query string
+    if "?" in endpoint:
+        endpoint = endpoint.split("?", 1)[0]
+
+    # Replace path parameter segments
+    parts = endpoint.split("/")
+    sanitized_parts = []
+    for part in parts:
+        if _PATH_PARAM_RE.match(part):
+            sanitized_parts.append("{id}")
+        else:
+            sanitized_parts.append(part)
+
+    return "/".join(sanitized_parts)
+
+
+def _mask_ip_address(ip_address: str | None) -> str | None:
+    """Mask the last octet of an IPv4 address (or IPv6 last hextet).
+
+    Returns the masked address, or None if the input is None or invalid.
+    """
+    if ip_address is None:
+        return None
+
+    try:
+        ip = ipaddress.ip_address(ip_address)
+    except ValueError:
+        return ip_address
+
+    if ip.version == 4:
+        parts = str(ip).split(".")
+        parts[-1] = "0"
+        return ".".join(parts)
+    else:
+        # IPv6: mask the last non-empty hextet
+        parts = str(ip).split(":")
+        for i in range(len(parts) - 1, -1, -1):
+            if parts[i]:
+                parts[i] = "0"
+                break
+        return ":".join(parts)
+
 
 @dataclass(slots=True)
 class AuditLogEntry:
-    """Single buffered audit log write."""
+    """Single buffered audit log write.
+
+    ``endpoint`` and ``ip_address`` are sanitized at enqueue time:
+    path parameters are replaced with ``{id}`` placeholders, query
+    strings are stripped, and IP addresses have their last octet/hextet
+    masked.
+    """
 
     api_key_id: int | None
     endpoint: str
@@ -59,10 +128,24 @@ class AuditLogWriter:
     async def enqueue(self, entry: AuditLogEntry) -> None:
         """Queue an audit log entry, applying the configured backpressure mode.
 
+        The entry's ``endpoint`` and ``ip_address`` are sanitized before
+        queuing: path parameters are replaced with ``{id}`` placeholders,
+        query strings are stripped, and IP addresses have their last
+        octet/hextet masked.
+
         Raises:
             RuntimeError: In ``spill`` mode when the spill insert itself
                 fails.
         """
+        # Sanitize sensitive data before queuing
+        entry = AuditLogEntry(
+            api_key_id=entry.api_key_id,
+            endpoint=_sanitize_endpoint(entry.endpoint),
+            method=entry.method,
+            status_code=entry.status_code,
+            ip_address=_mask_ip_address(entry.ip_address),
+        )
+
         mode = settings.observability.audit_log_queue_mode
 
         if mode == "block":
