@@ -27,6 +27,7 @@ from db_monitor.backplane.base import BackplaneProtocol
 from db_monitor.core.config import settings
 from db_monitor.extensions import AsyncSessionLocal
 from db_monitor.core.models import KafkaEvent
+from db_monitor.ingestion.event_pipeline import event_pipeline
 from fastapi import WebSocket
 from sqlalchemy import select
 from db_monitor.tracing import start_span
@@ -102,7 +103,8 @@ class WebSocketManager:
         *,
         tenant_id: str | None,
     ) -> None:
-        payload = json.dumps(message)
+        masked_message = self._mask_ws_payload(message)
+        payload = json.dumps(masked_message)
         dead = []
         async with self._lock:
             connections = list(self._connections.items())
@@ -130,6 +132,54 @@ class WebSocketManager:
             }
         )
         await self._backplane.publish(payload)
+
+    def _mask_ws_payload(self, message: dict) -> dict:
+        """Mask PII fields in a WebSocket broadcast message.
+
+        Applies the configured ``TRANSFORM_MASK_FIELDS`` recursively to
+        ``event_data`` and ``row_identity``, and masks ``user_id`` when
+        it is a configured PII field. Returns a new dict so the original
+        message is not mutated.
+        """
+        import copy
+
+        masked = copy.deepcopy(message)
+        mask_fields = set(event_pipeline.config.mask_fields)
+        if not mask_fields:
+            return masked
+
+        event = masked.get("event")
+        if not isinstance(event, dict):
+            return masked
+
+        # Mask top-level user_id if configured
+        if "user_id" in mask_fields and event.get("user_id") is not None:
+            event["user_id"] = "***MASKED***"
+
+        # Recursively mask nested dicts
+        for key in ("event_data", "row_identity"):
+            value = event.get(key)
+            if isinstance(value, dict):
+                self._mask_dict(value, mask_fields)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, dict):
+                        self._mask_dict(item, mask_fields)
+
+        return masked
+
+    @staticmethod
+    def _mask_dict(data: dict, mask_fields: set[str]) -> None:
+        """Recursively mask PII fields in a dict in place."""
+        for key, value in list(data.items()):
+            if key in mask_fields:
+                data[key] = "***MASKED***"
+            elif isinstance(value, dict):
+                WebSocketManager._mask_dict(value, mask_fields)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, dict):
+                        WebSocketManager._mask_dict(item, mask_fields)
 
     async def publish_event_notifications(
         self,
