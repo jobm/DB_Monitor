@@ -26,9 +26,13 @@ class EventPipelineConfig:
         - VALIDATION_REQUIRED_FIELDS
             (comma-separated keys that must exist in event_data)
     - TRANSFORM_MASK_FIELDS (comma-separated, fields to mask with ***MASKED***)
+    - ALLOWED_CUSTOM_PROCESSORS (comma-separated, fully-qualified import
+        paths that are permitted in CUSTOM_EVENT_PROCESSORS; empty means
+        no custom processors are allowed)
         - CUSTOM_EVENT_PROCESSORS
             (comma-separated import paths such as
-            "my_module:processor,my_package.processors.other_processor")
+            "my_module:processor,my_package.processors.other_processor";
+            each must be listed in ALLOWED_CUSTOM_PROCESSORS)
     """
 
     def __init__(self):
@@ -53,6 +57,9 @@ class EventPipelineConfig:
                 "TRANSFORM_MASK_FIELDS", "password,secret,token,credit_card"
             )
         )
+        self.allowed_processors = self._parse_list(
+            os.getenv("ALLOWED_CUSTOM_PROCESSORS")
+        )
         self.custom_processors = self._load_custom_processors(
             os.getenv("CUSTOM_EVENT_PROCESSORS")
         )
@@ -75,10 +82,23 @@ class EventPipelineConfig:
         ]
 
     def _load_processor_reference(self, reference: str) -> EventProcessor:
-        """Resolve a single processor import path into a callable."""
+        """Resolve a single processor import path into a callable.
+
+        Only processors listed in ALLOWED_CUSTOM_PROCESSORS may be
+        loaded. Arbitrary module imports are rejected.
+        """
         module_name, attribute_name = self._split_processor_reference(
             reference
         )
+
+        # Enforce allowlist: only pre-approved processor modules may run.
+        # An empty allowlist (unset or explicit empty) rejects all processors.
+        if reference not in self.allowed_processors:
+            raise ValueError(
+                "CUSTOM_EVENT_PROCESSORS entry not in allowlist "
+                f"'{reference}'. Add it to ALLOWED_CUSTOM_PROCESSORS "
+                "or remove it from CUSTOM_EVENT_PROCESSORS."
+            )
 
         try:
             module = importlib.import_module(module_name)

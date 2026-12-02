@@ -48,6 +48,10 @@ def test_transform_runs_custom_processors_before_masking(
         "CUSTOM_EVENT_PROCESSORS",
         "test_custom_event_processors:derive_summary",
     )
+    monkeypatch.setenv(
+        "ALLOWED_CUSTOM_PROCESSORS",
+        "test_custom_event_processors:derive_summary",
+    )
     monkeypatch.setenv("TRANSFORM_MASK_FIELDS", "password")
 
     pipeline = event_pipeline_module.EventPipeline(
