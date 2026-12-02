@@ -26,16 +26,23 @@ from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
-if settings.db.postgres_url is None:
-    raise ValueError(
-        "POSTGRES_URL must be configured to use the Postgres backplane. "
-        "Set POSTGRES_URL or POSTGRES_URL_FILE before importing this module."
+BACKPLANE_DSN: str | None = None
+if settings.db.postgres_url is not None:
+    BACKPLANE_DSN = settings.db.postgres_url.replace(
+        "postgresql+asyncpg://",
+        "postgresql://",
+        1,
     )
-BACKPLANE_DSN = settings.db.postgres_url.replace(
-    "postgresql+asyncpg://",
-    "postgresql://",
-    1,
-)
+
+
+def _require_dsn() -> str:
+    """Return the backplane DSN, raising if not configured."""
+    if BACKPLANE_DSN is None:
+        raise ValueError(
+            "POSTGRES_URL must be configured to use the Postgres backplane. "
+            "Set POSTGRES_URL or POSTGRES_URL_FILE before using this module."
+        )
+    return BACKPLANE_DSN
 
 
 class PostgresBackplane:
@@ -92,7 +99,7 @@ class PostgresBackplane:
         while not self._stop_event.is_set():
             connection: asyncpg.Connection | None = None
             try:
-                connection = await asyncpg.connect(BACKPLANE_DSN)
+                connection = await asyncpg.connect(_require_dsn())
                 self._connected = True
                 await connection.add_listener(
                     self._channel,
