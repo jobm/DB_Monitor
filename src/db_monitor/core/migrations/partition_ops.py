@@ -11,6 +11,22 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 logger = logging.getLogger(__name__)
 
+_VALID_IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def _validate_identifier(name: str, context: str) -> str:
+    """Validate a SQL identifier (table/partition name) to prevent injection.
+
+    Only lowercase alphanumeric and underscore, starting with letter or
+    underscore. Raises ValueError for any suspicious input.
+    """
+    if not _VALID_IDENT.match(name):
+        raise ValueError(
+            f"Invalid {context} identifier: {name!r}. "
+            "Only lowercase alphanumeric and underscore allowed."
+        )
+    return name
+
 
 def _month_start(reference: datetime, months_ahead: int) -> datetime:
     """Return the first instant of a month offset from ``reference``."""
@@ -40,10 +56,7 @@ async def create_monthly_partitions(
     of newly created partitions.
     """
     del partition_column
-    if not re.match(r"^[a-z_][a-z0-9_]*$", table_name):
-        raise ValueError(
-            f"Invalid table_name for partition DDL: {table_name!r}"
-        )
+    _validate_identifier(table_name, "table")
 
     now = datetime.now(timezone.utc)
     created: list[str] = []
@@ -54,6 +67,7 @@ async def create_monthly_partitions(
         partition_name = (
             f"{table_name}_{month_start.strftime('%Y%m')}"
         )
+        _validate_identifier(partition_name, "partition")
 
         exists = await connection.execute(
             text(
@@ -95,10 +109,7 @@ async def drop_old_partitions(
     touch the DEFAULT partition. Returns the names of dropped partitions.
     """
     del partition_column
-    if not re.match(r"^[a-z_][a-z0-9_]*$", table_name):
-        raise ValueError(
-            f"Invalid table_name for partition DDL: {table_name!r}"
-        )
+    _validate_identifier(table_name, "table")
 
     # Find child partitions older than the cutoff
     rows = await connection.execute(
@@ -135,6 +146,7 @@ async def drop_old_partitions(
             continue
 
         if upper <= older_than:
+            _validate_identifier(partition_name, "partition")
             await connection.execute(
                 text(f"DROP TABLE IF EXISTS {partition_name}")
             )
