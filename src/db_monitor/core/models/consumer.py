@@ -28,6 +28,8 @@ class ConsumerCheckpoint(Base):
     broker_destination = Column(String(256), nullable=False)
     broker_substream = Column(String(128), nullable=False, default="")
     broker_position = Column(String(128), nullable=False)
+    broker_position_encrypted = Column(Text, nullable=True)
+    broker_position_hmac = Column(String(128), nullable=True)
     kafka_topic = Column(String(256), nullable=True)
     kafka_partition = Column(Integer, nullable=True)
     kafka_offset = Column(BigInteger, nullable=True)

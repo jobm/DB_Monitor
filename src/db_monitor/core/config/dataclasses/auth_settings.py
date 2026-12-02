@@ -54,3 +54,8 @@ class AuthSettings:
         )
     )
     """Postgres NOTIFY channel name for WebSocket backplane."""
+    encryption_key: str | None = field(
+        default_factory=lambda: get_env_or_file("ENCRYPTION_KEY")
+    )
+    """Encryption secret for at-rest field encryption (supports _FILE variant).
+    Required for encrypting checkpoint broker positions. No default."""
