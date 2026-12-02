@@ -13,13 +13,10 @@ from db_monitor.core.config.normalizers import default_allow_bootstrap
 class AuthSettings:
     """Authentication, JWT, and API key lifecycle settings."""
 
-    jwt_secret: str = field(
-        default_factory=lambda: get_env_or_file(
-            "JWT_SECRET", "dev-insecure-secret-change-me-please-rotate"
-        )
-        or "dev-insecure-secret-change-me-please-rotate"
+    jwt_secret: str | None = field(
+        default_factory=lambda: get_env_or_file("JWT_SECRET")
     )
-    """JWT signing secret (supports _FILE variant)."""
+    """JWT signing secret (supports _FILE variant). No default."""
     jwt_secret_next: str | None = field(
         default_factory=lambda: get_env_or_file("JWT_SECRET_NEXT")
     )

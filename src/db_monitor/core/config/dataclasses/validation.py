@@ -50,7 +50,7 @@ def _validate_app_settings(settings) -> None:
                 "POSTGRES_URL must be explicitly configured in production.",
                 hint="Set POSTGRES_URL or POSTGRES_URL_FILE to the real monitor database connection string.",
             )
-        if settings.auth.jwt_secret == "dev-insecure-secret-change-me-please-rotate":
+        if not settings.auth.jwt_secret:
             config_error(
                 "JWT_SECRET must be explicitly configured in production.",
                 hint="Set JWT_SECRET or JWT_SECRET_FILE to a non-default secret before startup.",

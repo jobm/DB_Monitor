@@ -20,6 +20,12 @@ def _build_session_token(
     expires_delta: timedelta,
 ) -> tuple[str, datetime]:
     """Create a signed JWT for API access or WebSocket handshakes."""
+    jwt_secret = settings.auth.jwt_secret
+    if jwt_secret is None:
+        raise ValueError(
+            "JWT_SECRET must be configured before issuing tokens. "
+            "Set JWT_SECRET or JWT_SECRET_FILE before startup."
+        )
     issued_at = _utc_now()
     expires_at = issued_at + expires_delta
     payload = {
@@ -30,7 +36,7 @@ def _build_session_token(
         "iat": int(issued_at.timestamp()),
         "exp": int(expires_at.timestamp()),
     }
-    token = jwt.encode(payload, settings.auth.jwt_secret, algorithm=settings.auth.jwt_algorithm)
+    token = jwt.encode(payload, jwt_secret, algorithm=settings.auth.jwt_algorithm)
     return token, expires_at
 
 
@@ -58,7 +64,13 @@ def decode_session_token(
 ) -> Optional[dict[str, object]]:
     """Decode and validate a JWT session token."""
     payload = None
-    valid_secrets = [settings.auth.jwt_secret]
+    jwt_secret = settings.auth.jwt_secret
+    if jwt_secret is None:
+        raise ValueError(
+            "JWT_SECRET must be configured before decoding tokens. "
+            "Set JWT_SECRET or JWT_SECRET_FILE before startup."
+        )
+    valid_secrets: list[str] = [jwt_secret]
     if settings.auth.jwt_secret_next:
         valid_secrets.append(settings.auth.jwt_secret_next)
 

@@ -27,7 +27,7 @@ fi
 
 if [ ! -f "$repo_root/secrets/monitor_jwt_secret" ]; then
     echo "[-] Creating secrets/monitor_jwt_secret..."
-    printf '%s\n' 'dev-insecure-secret-change-me-please-rotate' \
+    printf '%s\n' "$(openssl rand -hex 32 2>/dev/null || echo 'replace-with-a-32-plus-character-jwt-secret')" \
         > "$repo_root/secrets/monitor_jwt_secret"
 fi
 

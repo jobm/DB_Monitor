@@ -5,8 +5,20 @@ from datetime import datetime, timedelta, timezone
 from db_monitor import auth as auth_mod
 import pytest
 
+from db_monitor.core.config import _get_settings
 from db_monitor.routes import auth as routes_auth
 from db_monitor.core.models import ApiKey
+
+
+@pytest.fixture(autouse=True)
+def _set_jwt_secret():
+    """Ensure JWT_SECRET is configured for token tests."""
+    _get_settings.cache_clear()
+    settings = auth_mod.settings
+    settings.auth.jwt_secret = "test-secret-123456789012345678901234"
+    settings.auth.jwt_secret_next = None
+    yield
+    _get_settings.cache_clear()
 
 
 def _api_key() -> ApiKey:

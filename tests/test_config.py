@@ -718,6 +718,19 @@ def test_config_allows_missing_postgres_url_in_development(
     assert config.db.postgres_url is None
 
 
+def test_config_jwt_secret_has_no_hardcoded_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """JWT_SECRET must not fall back to a hardcoded insecure default."""
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.delenv("JWT_SECRET_FILE", raising=False)
+    monkeypatch.delenv("APP_ENV", raising=False)
+
+    config = _build_settings_from_env(monkeypatch)
+
+    assert config.auth.jwt_secret is None
+
+
 def test_config_rejects_invalid_slo_availability_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

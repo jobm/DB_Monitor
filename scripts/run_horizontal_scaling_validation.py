@@ -21,16 +21,9 @@ from datetime import datetime, timedelta, timezone
 REPO_ROOT = Path(__file__).resolve().parents[1]
 APP_ROOT = REPO_ROOT / "app"
 
-DEFAULT_LOCAL_POSTGRES_URL = (
-    "postgresql+asyncpg://postgres:postgres@localhost:5437/postgres"
-)
-DEFAULT_LOCAL_JWT_SECRET = "dev-insecure-secret-change-me-please-rotate"
 DEFAULT_KAFKA_BROKER = "localhost:9093"
 DEFAULT_UNUSED_TOPIC = "db-monitor-scaling-validation"
 PRESEEDED_ADMIN_KEY = os.getenv("DB_MONITOR_ADMIN_API_KEY")
-
-os.environ.setdefault("POSTGRES_URL", DEFAULT_LOCAL_POSTGRES_URL)
-os.environ.setdefault("JWT_SECRET", DEFAULT_LOCAL_JWT_SECRET)
 
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -160,14 +153,8 @@ def build_instance_env(instance_name: str) -> dict[str, str]:
         {
             "APP_ENV": "development",
             "DB_SCHEMA_MODE": "skip",
-            "POSTGRES_URL": os.getenv(
-                "POSTGRES_URL",
-                DEFAULT_LOCAL_POSTGRES_URL,
-            ),
-            "JWT_SECRET": os.getenv(
-                "JWT_SECRET",
-                DEFAULT_LOCAL_JWT_SECRET,
-            ),
+            "POSTGRES_URL": os.getenv("POSTGRES_URL", ""),
+            "JWT_SECRET": os.getenv("JWT_SECRET", ""),
             "WS_BACKPLANE_ENABLED": "true",
             "KAFKA_CLUSTERS": json.dumps(
                 [
