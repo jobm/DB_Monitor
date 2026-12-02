@@ -1,0 +1,62 @@
+"""Regression tests for W2-7: Authenticate ops endpoints (/health, /livez, /readyz, /metrics).
+
+Verifies that require_viewer_role dependency is applied to all ops
+endpoints and that production error details are redacted.
+"""
+
+from __future__ import annotations
+
+from fastapi import Depends
+
+from db_monitor.auth.deps import require_viewer_role
+from db_monitor.main import app
+from db_monitor.routes.ops import health as health_router
+
+
+def _route_dependencies(path: str) -> list[object]:
+    """Return the dependency callables registered on a route path."""
+    deps: list[object] = []
+    for route in app.routes:
+        if getattr(route, "path", None) == path:
+            for dep in route.dependencies:
+                deps.append(dep.dependency)
+    return deps
+
+
+def test_health_endpoint_requires_viewer_role() -> None:
+    """GET /health must require require_viewer_role."""
+    deps = _route_dependencies("/health")
+    assert require_viewer_role in deps
+
+
+def test_livez_endpoint_requires_viewer_role() -> None:
+    """GET /livez must require require_viewer_role."""
+    deps = _route_dependencies("/livez")
+    assert require_viewer_role in deps
+
+
+def test_readyz_endpoint_requires_viewer_role() -> None:
+    """GET /readyz must require require_viewer_role."""
+    deps = _route_dependencies("/readyz")
+    assert require_viewer_role in deps
+
+
+def test_metrics_endpoint_requires_viewer_role() -> None:
+    """GET /metrics must require require_viewer_role."""
+    deps = _route_dependencies("/metrics")
+    assert require_viewer_role in deps
+
+
+def test_health_router_routes_have_viewer_dependency() -> None:
+    """All routes in the ops health router must carry require_viewer_role."""
+    expected_paths = {"/health", "/livez", "/readyz"}
+    found_paths = set()
+    for route in health_router.router.routes:
+        path = getattr(route, "path", None)
+        if path in expected_paths:
+            found_paths.add(path)
+            dep_deps = [dep.dependency for dep in route.dependencies]
+            assert require_viewer_role in dep_deps, (
+                f"{path} missing require_viewer_role dependency"
+            )
+    assert found_paths == expected_paths

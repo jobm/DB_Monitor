@@ -12,14 +12,14 @@ import sys
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from db_monitor.app_factory import create_application
 from db_monitor.routes import router
 from db_monitor.audit_log import AuditLogEntry, audit_log_writer
-from db_monitor.auth import authenticate_credentials
+from db_monitor.auth import authenticate_credentials, require_viewer_role
 from db_monitor.core.config import settings
 from db_monitor.extensions import engine
 from db_monitor.lifecycle_manager import lifecycle_manager
@@ -130,9 +130,12 @@ _configure_tracing(app)
 app.include_router(router)
 
 
-@app.get("/metrics")
+@app.get(
+    "/metrics",
+    dependencies=[Depends(require_viewer_role)],
+)
 async def metrics():
-    """Prometheus metrics endpoint."""
+    """Prometheus metrics endpoint (requires viewer role or above)."""
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 

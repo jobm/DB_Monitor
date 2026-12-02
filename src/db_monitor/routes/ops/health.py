@@ -96,9 +96,13 @@ def readiness_payload() -> dict[str, object]:
     }
 
 
-@router.get("/health", response_model=HealthResponse)
+@router.get(
+    "/health",
+    response_model=HealthResponse,
+    dependencies=[Depends(require_viewer_role)],
+)
 async def health_check():
-    """Health check endpoint."""
+    """Health check endpoint (requires viewer role or above)."""
     database_status = "healthy"
     database_error = None
     try:
@@ -106,7 +110,10 @@ async def health_check():
             await session.execute(select(1))
     except Exception as exc:
         database_status = "unhealthy"
-        database_error = str(exc)
+        if settings.env in {"production", "prod"}:
+            database_error = "database connection failed"
+        else:
+            database_error = str(exc)
 
     consumer_health = get_consumer_health()
     consumer_applies = settings.service_role != "api"
@@ -157,9 +164,13 @@ async def health_check():
     }
 
 
-@router.get("/livez", response_model=HealthResponse)
+@router.get(
+    "/livez",
+    response_model=HealthResponse,
+    dependencies=[Depends(require_viewer_role)],
+)
 async def live_check():
-    """Liveness endpoint for process-level status."""
+    """Liveness endpoint for process-level status (requires viewer role or above)."""
     return {
         "status": "alive"
         if not lifecycle_manager.is_shutting_down
@@ -168,9 +179,13 @@ async def live_check():
     }
 
 
-@router.get("/readyz", response_model=ReadinessResponse)
+@router.get(
+    "/readyz",
+    response_model=ReadinessResponse,
+    dependencies=[Depends(require_viewer_role)],
+)
 async def readiness_check():
-    """Readiness endpoint for operational checks."""
+    """Readiness endpoint for operational checks (requires viewer role or above)."""
     database_status = "healthy"
     database_error = None
     try:
@@ -178,7 +193,10 @@ async def readiness_check():
             await session.execute(select(1))
     except Exception as exc:
         database_status = "unhealthy"
-        database_error = str(exc)
+        if settings.env in {"production", "prod"}:
+            database_error = "database connection failed"
+        else:
+            database_error = str(exc)
 
     payload = readiness_payload()
     payload["checks"]["database"] = {
