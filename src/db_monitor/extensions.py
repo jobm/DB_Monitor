@@ -81,16 +81,19 @@ def build_engine():
     return engine
 
 
-engine = build_engine()
-
-AsyncSessionLocal: Callable[[], AsyncSession] = cast(
-    Callable[[], AsyncSession],
-    sessionmaker(
-        bind=engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-    ),
-)
+if settings.db.postgres_url is not None:
+    engine = build_engine()
+    AsyncSessionLocal: Callable[[], AsyncSession] = cast(
+        Callable[[], AsyncSession],
+        sessionmaker(
+            bind=engine,
+            class_=AsyncSession,
+            expire_on_commit=False,
+        ),
+    )
+else:
+    engine = None
+    AsyncSessionLocal = None  # type: ignore[assignment]
 
 
 async def init_db():
