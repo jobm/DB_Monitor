@@ -102,6 +102,8 @@ async def _apply_base_schema(
             broker_destination VARCHAR(256) NOT NULL,
             broker_substream VARCHAR(128) NOT NULL DEFAULT '',
             broker_position VARCHAR(128) NOT NULL,
+            broker_position_encrypted TEXT,
+            broker_position_hmac VARCHAR(128),
             kafka_topic VARCHAR(256),
             kafka_partition INTEGER,
             kafka_offset BIGINT,
