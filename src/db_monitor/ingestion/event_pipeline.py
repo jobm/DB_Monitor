@@ -1,6 +1,7 @@
 """Event filtering, validation, and transformation pipeline."""
 
 import importlib
+import json
 import logging
 import os
 from collections.abc import Callable
@@ -171,21 +172,44 @@ class EventPipeline:
     def transform(self, event: KafkaEvent) -> KafkaEvent:
         """Apply transformation rules like data masking.
 
-        This mutates the event in place in most cases.
+        Masks PII fields in both ``event_data`` and ``raw_payload``
+        before the event is persisted, broadcast, or sent to the DLQ.
+        This mutates the event in place.
         """
         event = self._apply_custom_processors(event)
-        if (
-            not self.config.mask_fields
-            or not event.event_data
-            or not isinstance(event.event_data, dict)
-        ):
-            return event
 
-        # Recursive apply mask to dicts
-        if isinstance(event.event_data, dict):  # type: ignore[misc]
+        if self.config.mask_fields and isinstance(
+            event.event_data, dict
+        ):
             self._mask_dict(event.event_data)
 
+        if self.config.mask_fields and event.raw_payload:
+            event.raw_payload = self._mask_raw_payload(event.raw_payload)
+
         return event
+
+    def _mask_raw_payload(self, raw_payload: str) -> str:
+        """Mask PII fields in a raw JSON payload string.
+
+        Parses the payload, applies recursive field masking, and
+        re-serializes. If the payload is not valid JSON, returns a
+        masked placeholder.
+        """
+        try:
+            data = json.loads(raw_payload)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return "***MASKED***"
+
+        if isinstance(data, dict):
+            self._mask_dict(data)
+            return json.dumps(data, separators=(",", ":"))
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict):
+                    self._mask_dict(item)
+            return json.dumps(data, separators=(",", ":"))
+
+        return "***MASKED***"
 
     def _apply_custom_processors(self, event: KafkaEvent) -> KafkaEvent:
         """Run configured custom processors in order."""

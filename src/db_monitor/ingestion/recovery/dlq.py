@@ -122,7 +122,6 @@ async def list_dead_letter_events(
                 event.replayed_at.isoformat() if event.replayed_at else None
             ),
             "replay_error": event.replay_error,
-            "raw_payload": event.raw_payload,
         }
         for event in events
     ]

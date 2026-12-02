@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -31,6 +32,30 @@ logger = logging.getLogger(__name__)
 DLQ_TOPIC = "db-monitor-dlq"
 
 
+def _mask_dlq_payload(raw_payload: str) -> str:
+    """Mask PII fields in a raw DLQ payload string before persistence.
+
+    Parses the payload as JSON, applies recursive field masking using
+    the configured pipeline mask fields, and re-serializes. If the
+    payload is not valid JSON, returns a masked placeholder.
+    """
+    try:
+        data = json.loads(raw_payload)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return "***MASKED***"
+
+    if isinstance(data, dict):
+        event_pipeline._mask_dict(data)
+        return json.dumps(data, separators=(",", ":"))
+    if isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict):
+                event_pipeline._mask_dict(item)
+        return json.dumps(data, separators=(",", ":"))
+
+    return "***MASKED***"
+
+
 async def send_to_dlq(
     dlq_publisher: DeadLetterPublisher | None,
     event: KafkaEvent,
@@ -47,6 +72,9 @@ async def send_to_dlq(
     )
     if raw_payload is None:
         raw_payload = ""
+
+    # Mask PII before persisting to the DLQ
+    raw_payload = _mask_dlq_payload(raw_payload)
     try:
         dlq_record_id = await _persist_dead_letter_event(
             event,
