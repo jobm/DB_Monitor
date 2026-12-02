@@ -104,11 +104,9 @@ async def test_connect_ws_clears_stale_events_before_listening(monkeypatch):
 
     fake_ws = FakeWebSocket()
 
-    async def fake_connect(url: str):
-        assert (
-            url
-            == "ws://localhost:8000/ws/events?session_token=signed-session"
-        )
+    async def fake_connect(url: str, *, subprotocols=None):
+        assert url == "ws://localhost:8000/ws/events"
+        assert subprotocols == ["dbm.session", "signed-session"]
         return fake_ws
 
     created_tasks: list[asyncio.Task] = []

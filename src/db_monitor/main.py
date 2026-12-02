@@ -151,16 +151,30 @@ async def ws_events(
     _client_id_counter += 1
     client_id = _client_id_counter
 
+    # Prefer session token from WebSocket subprotocol header
+    # (Sec-WebSocket-Protocol: dbm.session,<token>) over query string
+    # (?session_token=...) to avoid leaking tokens in URL logs.
+    subprotocol_header = websocket.headers.get("sec-websocket-protocol", "")
+    subprotocol_token: str | None = None
+    parts = [p.strip() for p in subprotocol_header.split(",")]
+    if "dbm.session" in parts and len(parts) > 1:
+        # The token is the part immediately after "dbm.session"
+        idx = parts.index("dbm.session")
+        if idx + 1 < len(parts):
+            subprotocol_token = parts[idx + 1]
+
+    effective_session_token = subprotocol_token or session_token
+
     credential_type = _credential_type(
         websocket.headers.get("x-api-key"),
         websocket.headers.get("authorization"),
-        session_token,
+        effective_session_token,
     )
     api_key_record = await authenticate_credentials(
         api_key_header_value=websocket.headers.get("x-api-key"),
         authorization_header_value=websocket.headers.get("authorization"),
-        session_token=session_token,
-        expected_token_type="ws" if session_token else "access",
+        session_token=effective_session_token,
+        expected_token_type="ws" if effective_session_token else "access",
     )
     if not api_key_record:
         if credential_type:

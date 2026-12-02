@@ -136,7 +136,8 @@ class DBMonitorClient:
             "ws://",
         ).replace("https://", "wss://")
         self._ws = await websockets.connect(
-            f"{ws_url}/ws/events?session_token={self._ws_session_token}",
+            f"{ws_url}/ws/events",
+            subprotocols=["dbm.session", self._ws_session_token],
         )
         self._ws_running = True
         self._ws_task = asyncio.create_task(self._ws_listener())
