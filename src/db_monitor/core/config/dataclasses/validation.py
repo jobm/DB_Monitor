@@ -251,6 +251,21 @@ def _validate_app_settings(settings) -> None:
                     ),
                 )
 
+    # Checkpoint encryption is mandatory in production for every role that
+    # persists consumer offsets. The API tier never writes checkpoints.
+    if (
+        settings.env in {"production", "prod"}
+        and settings.service_role != "api"
+        and not settings.auth.encryption_key
+    ):
+        config_error(
+            "ENCRYPTION_KEY must be explicitly configured in production.",
+            hint=(
+                "Set ENCRYPTION_KEY or ENCRYPTION_KEY_FILE; consumer offsets "
+                "are encrypted at rest and cannot be persisted without it."
+            ),
+        )
+
     if settings.broker.rabbitmq_prefetch_count <= 0:
         config_error(
             "RABBITMQ_PREFETCH_COUNT must be greater than zero.",
@@ -296,6 +311,12 @@ def _validate_app_settings(settings) -> None:
         config_error(
             "CONSUMER_PAUSE_LAG_THRESHOLD must be greater than zero.",
             hint="Set a positive lag threshold such as 5000.",
+        )
+
+    if settings.wal_monitor_interval_seconds <= 0:
+        config_error(
+            "WAL_MONITOR_INTERVAL_SECONDS must be greater than zero.",
+            hint="Set a positive interval such as 300.",
         )
 
     # Retention validations

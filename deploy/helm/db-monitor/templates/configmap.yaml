@@ -1,3 +1,12 @@
+{{- if and (eq .Values.broker.kind "kafka") (eq .Values.app.env "production") (eq .Values.kafka.securityProtocol "PLAINTEXT") }}
+{{- fail "kafka.securityProtocol=PLAINTEXT is forbidden when app.env=production; use SASL_SSL or SSL." }}
+{{- end }}
+{{- if and (eq .Values.broker.kind "kafka") (eq .Values.app.env "production") (eq .Values.kafka.securityProtocol "SASL_PLAINTEXT") }}
+{{- fail "kafka.securityProtocol=SASL_PLAINTEXT sends credentials without TLS; use SASL_SSL." }}
+{{- end }}
+{{- if and (eq .Values.broker.kind "rabbitmq") (contains "guest:guest" (default "" .Values.rabbitmq.url)) }}
+{{- fail "rabbitmq.url must not use the default guest:guest credentials." }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -26,6 +35,18 @@ data:
   {{- end }}
   KAFKA_CONSUMER_GROUP: {{ .Values.kafka.consumerGroup | quote }}
   KAFKA_SECURITY_PROTOCOL: {{ .Values.kafka.securityProtocol | quote }}
+  {{- if hasPrefix "SASL" .Values.kafka.securityProtocol }}
+  KAFKA_SASL_MECHANISM: {{ .Values.kafka.sasl.mechanism | quote }}
+  {{- end }}
+  {{- if .Values.kafka.tls.enabled }}
+  KAFKA_SSL_CAFILE: {{ .Values.kafka.tls.caFile | default "/etc/kafka/tls/ca.crt" | quote }}
+  {{- if .Values.kafka.tls.certFile }}
+  KAFKA_SSL_CERTFILE: {{ .Values.kafka.tls.certFile | quote }}
+  {{- end }}
+  {{- if .Values.kafka.tls.keyFile }}
+  KAFKA_SSL_KEYFILE: {{ .Values.kafka.tls.keyFile | quote }}
+  {{- end }}
+  {{- end }}
 
   {{- if .Values.clusters.kafkaClusters }}
   KAFKA_CLUSTERS: {{ .Values.clusters.kafkaClusters | quote }}

@@ -108,6 +108,9 @@ def test_config_requires_cafile_for_ssl_in_production(
 
     # With CAFILE set, validation should pass
     monkeypatch.setenv("KAFKA_SSL_CAFILE", cafile)
+    monkeypatch.setenv(
+        "ENCRYPTION_KEY", "test-encryption-key-1234567890123456"
+    )
 
     config = _build_settings_from_env(monkeypatch)
     assert config.broker.kafka_security_protocol == "SSL"

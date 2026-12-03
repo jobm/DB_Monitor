@@ -185,3 +185,84 @@ def test_max_slot_wal_keep_size_default_none() -> None:
 
     settings = AppSettings()
     assert settings.max_slot_wal_keep_size is None
+
+
+# ── MAX_SLOT_WAL_KEEP_SIZE parsing ─────────────────────────────────
+
+
+def test_parse_max_slot_wal_keep_size_accepts_postgres_units() -> None:
+    from db_monitor.consumer.wal_monitor import parse_max_slot_wal_keep_size
+
+    assert parse_max_slot_wal_keep_size(None) is None
+    assert parse_max_slot_wal_keep_size("") is None
+    assert parse_max_slot_wal_keep_size("-1") is None
+    assert parse_max_slot_wal_keep_size("512") == 512
+    assert parse_max_slot_wal_keep_size("512MB") == 512
+    assert parse_max_slot_wal_keep_size("1GB") == 1024
+    assert parse_max_slot_wal_keep_size("2g") == 2048
+    assert parse_max_slot_wal_keep_size("1TB") == 1024 * 1024
+
+
+def test_parse_max_slot_wal_keep_size_rejects_garbage() -> None:
+    from db_monitor.consumer.wal_monitor import parse_max_slot_wal_keep_size
+
+    with pytest.raises(ValueError, match="Invalid MAX_SLOT_WAL_KEEP_SIZE"):
+        parse_max_slot_wal_keep_size("lots")
+
+
+# ── wal_retention_monitor_task ─────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_wal_retention_monitor_task_checks_slots(monkeypatch) -> None:
+    """The scheduled task must actually query slots and then sleep."""
+    import asyncio
+
+    from db_monitor.consumer import wal_monitor
+
+    calls: list[int | None] = []
+
+    async def fake_check(_session, limit):
+        calls.append(limit)
+        return []
+
+    class FakeSession:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    def factory():
+        return FakeSession()
+
+    async def stop_sleep(_seconds):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(
+        wal_monitor, "check_all_slots_wal_retention", fake_check
+    )
+    monkeypatch.setattr(wal_monitor.asyncio, "sleep", stop_sleep)
+
+    with pytest.raises(asyncio.CancelledError):
+        await wal_monitor.wal_retention_monitor_task(
+            session_factory=factory,
+            interval_seconds=0.01,
+            max_wal_keep_size_mb=1024,
+        )
+
+    assert calls == [1024]
+
+
+@pytest.mark.asyncio
+async def test_wal_retention_monitor_task_disabled_without_session_factory(
+    monkeypatch,
+) -> None:
+    import db_monitor.extensions as extensions
+    from db_monitor.consumer import wal_monitor
+
+    monkeypatch.setattr(extensions, "AsyncSessionLocal", None)
+
+    await wal_monitor.wal_retention_monitor_task(
+        session_factory=None, interval_seconds=0.01
+    )

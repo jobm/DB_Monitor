@@ -74,6 +74,7 @@ def test_generated_secret_is_referenced_by_default():
 
     secret = _documents_of_kind(documents, "Secret")[0]
     assert secret["stringData"]["JWT_SECRET"] == "test-jwt"
+    assert secret["stringData"]["ENCRYPTION_KEY"]
     assert "POSTGRES_URL" in secret["stringData"]
 
 
@@ -96,6 +97,10 @@ def test_existing_secrets_are_wired_to_expected_env_names():
     assert env["JWT_SECRET"]["valueFrom"]["secretKeyRef"] == {
         "name": "external-auth",
         "key": "jwt-secret",
+    }
+    assert env["ENCRYPTION_KEY"]["valueFrom"]["secretKeyRef"] == {
+        "name": "external-auth",
+        "key": "encryption-key",
     }
     assert env["SERVICE_ROLE"]["value"] == "api"
 
@@ -269,3 +274,93 @@ def test_service_monitor_and_network_policy_are_per_role():
         else:
             # Only consumers talk to the broker.
             assert "kafka" not in egress
+
+
+def test_kafka_sasl_and_tls_are_wired() -> None:
+    """A secured chart must render the SASL/TLS env and mount the certs."""
+    documents = _render(
+        "--set",
+        "kafka.tls.enabled=true",
+        "--set",
+        "kafka.tls.existingSecret=kafka-tls",
+        "--set",
+        "kafka.sasl.existingSecret=kafka-sasl",
+    )
+
+    data = _documents_of_kind(documents, "ConfigMap")[0]["data"]
+    assert data["KAFKA_SECURITY_PROTOCOL"] == "SASL_SSL"
+    assert data["KAFKA_SASL_MECHANISM"] == "SCRAM-SHA-512"
+    assert data["KAFKA_SSL_CAFILE"] == "/etc/kafka/tls/ca.crt"
+
+    for role in ("api", "consumer"):
+        container = _container(documents, role)
+        env = _env(container)
+        assert env["KAFKA_SASL_USERNAME"]["valueFrom"]["secretKeyRef"] == {
+            "name": "kafka-sasl",
+            "key": "sasl-username",
+        }
+        assert env["KAFKA_SASL_PASSWORD"]["valueFrom"]["secretKeyRef"] == {
+            "name": "kafka-sasl",
+            "key": "sasl-password",
+        }
+
+        pod = _deployment(documents, role)["spec"]["template"]["spec"]
+        volume = next(
+            item for item in pod["volumes"] if item["name"] == "kafka-tls"
+        )
+        assert volume["secret"]["secretName"] == "kafka-tls"
+        mount = next(
+            item
+            for item in container["volumeMounts"]
+            if item["name"] == "kafka-tls"
+        )
+        assert mount["mountPath"] == "/etc/kafka/tls"
+
+
+def test_inline_sasl_credentials_land_in_generated_secret() -> None:
+    documents = _render(
+        "--set",
+        "kafka.sasl.username=db-monitor",
+        "--set",
+        "kafka.sasl.password=test-sasl",
+    )
+
+    secret = _documents_of_kind(documents, "Secret")[0]
+    assert secret["stringData"]["KAFKA_SASL_USERNAME"] == "db-monitor"
+    assert secret["stringData"]["KAFKA_SASL_PASSWORD"] == "test-sasl"
+
+    container = _container(documents)
+    assert any(
+        item.get("secretRef", {}).get("name")
+        == "test-release-db-monitor-secrets"
+        for item in container["envFrom"]
+    )
+
+
+def test_production_rejects_plaintext_kafka() -> None:
+    with pytest.raises(subprocess.CalledProcessError) as excinfo:
+        _render("--set", "kafka.securityProtocol=PLAINTEXT")
+
+    assert "PLAINTEXT is forbidden" in excinfo.value.stderr
+
+
+def test_rabbitmq_rejects_guest_credentials() -> None:
+    with pytest.raises(subprocess.CalledProcessError) as excinfo:
+        _render(
+            "--set",
+            "broker.kind=rabbitmq",
+            "--set",
+            "rabbitmq.url=amqp://guest:guest@rabbitmq:5672/",
+        )
+
+    assert "guest:guest" in excinfo.value.stderr
+
+
+def test_probes_use_unauthenticated_healthz() -> None:
+    """Kubelet cannot send an API key; probes must not hit authenticated ops."""
+    documents = _render()
+
+    for role in ("api", "consumer"):
+        container = _container(documents, role)
+        for probe in ("livenessProbe", "readinessProbe", "startupProbe"):
+            assert container[probe]["httpGet"]["path"] == "/healthz"

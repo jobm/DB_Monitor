@@ -10,23 +10,47 @@ import pytest
 
 httpx_stub = types.ModuleType("httpx")
 httpx_stub.AsyncClient = object
-sys.modules.setdefault("httpx", httpx_stub)
 
 websockets_stub = types.ModuleType("websockets")
 websockets_stub.WebSocketClientProtocol = object
 websockets_stub.ConnectionClosed = Exception
 websockets_stub.connect = None
-sys.modules.setdefault("websockets", websockets_stub)
 
 TUI_CLIENT_PATH = Path(__file__).resolve().parents[1] / "tui" / "client.py"
-client_spec = importlib.util.spec_from_file_location(
-    "tui_client",
-    TUI_CLIENT_PATH,
-)
-client_module = importlib.util.module_from_spec(client_spec)
-assert client_spec is not None
-assert client_spec.loader is not None
-client_spec.loader.exec_module(client_module)
+
+
+def _load_tui_client() -> types.ModuleType:
+    """Load ``tui/client.py`` without shadowing installed dependencies.
+
+    The stubs are injected into ``sys.modules`` only while the module runs and
+    removed immediately afterwards. Leaving them there makes the rest of the
+    pytest session see a fake ``httpx`` without ``Response``, which breaks
+    unrelated modules such as ``starlette.testclient``.
+    """
+    injected: list[str] = []
+    for name, stub in (("httpx", httpx_stub), ("websockets", websockets_stub)):
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            sys.modules[name] = stub
+            injected.append(name)
+
+    try:
+        client_spec = importlib.util.spec_from_file_location(
+            "tui_client",
+            TUI_CLIENT_PATH,
+        )
+        assert client_spec is not None
+        assert client_spec.loader is not None
+        module = importlib.util.module_from_spec(client_spec)
+        client_spec.loader.exec_module(module)
+        return module
+    finally:
+        for name in injected:
+            sys.modules.pop(name, None)
+
+
+client_module = _load_tui_client()
 DBMonitorClient = client_module.DBMonitorClient
 
 
@@ -332,3 +356,17 @@ async def test_verify_auth_status_distinguishes_auth_failures():
     client._client = AuthStatusClient(200)
     assert await client.verify_auth_status() == "ok"
     assert await client.verify_auth() is True
+
+
+def test_loading_tui_client_does_not_shadow_real_dependencies() -> None:
+    """Loading this module must not replace installed modules in sys.modules.
+
+    A global ``sys.modules.setdefault("httpx", stub)`` made every later test
+    import a fake httpx, so ``starlette.testclient`` failed with
+    ``module 'httpx' has no attribute 'Response'`` when this file was
+    collected before ``test_tenant_isolation.py``.
+    """
+    import httpx
+
+    assert sys.modules.get("httpx") is httpx
+    assert hasattr(httpx, "Response")

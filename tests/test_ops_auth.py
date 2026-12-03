@@ -6,6 +6,7 @@ endpoints and that production error details are redacted.
 
 from __future__ import annotations
 
+import pytest
 from fastapi import Depends
 
 from db_monitor.auth.deps import require_viewer_role
@@ -45,6 +46,19 @@ def test_metrics_endpoint_requires_viewer_role() -> None:
     """GET /metrics must require require_viewer_role."""
     deps = _route_dependencies("/metrics")
     assert require_viewer_role in deps
+
+
+def test_healthz_is_unauthenticated_minimal_liveness() -> None:
+    """Orchestrator probes cannot send credentials, so /healthz stays open."""
+    deps = _route_dependencies("/healthz")
+    assert require_viewer_role not in deps
+
+
+@pytest.mark.anyio
+async def test_healthz_returns_ok_without_dependencies() -> None:
+    from db_monitor.routes.ops.health import liveness_probe
+
+    assert await liveness_probe() == {"status": "ok"}
 
 
 def test_health_router_routes_have_viewer_dependency() -> None:

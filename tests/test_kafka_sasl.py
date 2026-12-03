@@ -38,6 +38,7 @@ KAFKA_SECURITY_ENV_VARS = (
 PRODUCTION_ENV = {
     "POSTGRES_URL": "postgresql+asyncpg://user:pass@db:5432/postgres",
     "JWT_SECRET": "test-secret-123456789012345678901234",
+    "ENCRYPTION_KEY": "test-encryption-key-1234567890123456",
 }
 
 

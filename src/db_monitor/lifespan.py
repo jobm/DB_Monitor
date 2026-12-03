@@ -29,6 +29,7 @@ async def managed_lifespan(
     batch_size: int,
     logger: Logger,
     service_role: str = "all",
+    wal_retention_task: Callable[[], Awaitable[None]] | None = None,
 ):
     """Run startup task registration and coordinated shutdown.
 
@@ -122,6 +123,13 @@ async def managed_lifespan(
                 lifecycle_manager.register_task(
                     partition_task, critical=False
                 )
+
+            if wal_retention_task is not None:
+                wal_task: asyncio.Task[None] = asyncio.create_task(  # type: ignore[var-annotated,arg-type]
+                    wal_retention_task(),  # type: ignore[arg-type]
+                    name="wal_retention_monitor",
+                )
+                lifecycle_manager.register_task(wal_task, critical=False)
 
             logger.info(
                 "Consumer tasks started",

@@ -1,4 +1,4 @@
-{{- if and (eq .Values.broker.kind "kafka") (gt (int .Values.kafka.topicPartitionCount) 1) (gt (len .Values.kafka.topicNames) 0) }}
+{{- if and (eq .Values.broker.kind "kafka") (eq .Values.kafka.securityProtocol "PLAINTEXT") (gt (int .Values.kafka.topicPartitionCount) 1) (gt (len .Values.kafka.topicNames) 0) }}
 apiVersion: batch/v1
 kind: Job
 metadata:

@@ -204,16 +204,33 @@ kafka:
   topics: ""
   # -- Consumer group ID
   consumerGroup: fastapi-consumer-group
-  # -- Security protocol: PLAINTEXT, SSL, or SASL_SSL
-  securityProtocol: PLAINTEXT
-  # -- TLS configuration (use existingSecret for certs)
+  # -- Security protocol: PLAINTEXT, SSL, or SASL_SSL.
+  #   Production rejects PLAINTEXT and SASL_PLAINTEXT. The default is
+  #   SASL_SSL; set kafka.tls.enabled plus SASL credentials below before
+  #   installing into production.
+  securityProtocol: SASL_SSL
+  # -- TLS configuration. Enable this for SSL/SASL_SSL and provide a secret
+  #   containing ca.crt (and optionally tls.crt/tls.key for mTLS).
   tls:
     enabled: false
+    # -- Secret mounted at /etc/kafka/tls (keys: ca.crt, tls.crt, tls.key)
     existingSecret: ""
+    # -- Override the CA path inside the container (default /etc/kafka/tls/ca.crt)
     caFile: ""
+    # -- Override the client certificate path (mTLS)
     certFile: ""
+    # -- Override the client key path (mTLS)
     keyFile: ""
+    # -- Private key password (stored in the generated Secret)
     password: ""
+  # -- SASL authentication (required for SASL_SSL/SASL_PLAINTEXT).
+  #   Set username/password, or point existingSecret at a secret containing
+  #   the keys sasl-username and sasl-password.
+  sasl:
+    mechanism: SCRAM-SHA-512
+    username: ""
+    password: ""
+    existingSecret: ""
   # -- Number of partitions per Kafka topic.
   #   Benchmark results show that with 1 partition, throughput plateaus at
   #   ~400-500 ev/s regardless of injection rate. Production deployments
@@ -230,10 +247,9 @@ kafka:
   #     topicNames:
   #       - orderdb.public.orders
   #       - orderdb.public.customers
-  #   Note: The pre-install Job connects via PLAINTEXT protocol and does
-  #   not handle SSL/SASL auth. In clusters requiring auth, manage topics
-  #   externally (e.g., via Strimzi KafkaTopic CRDs or the Kafka CLI with
-  #   appropriate auth flags).
+  #   Note: The topic-init Job only runs for PLAINTEXT clusters. For
+  #   SSL/SASL clusters, manage topics externally (e.g., via Strimzi
+  #   KafkaTopic CRDs or the Kafka CLI with appropriate auth flags).
   topicNames: []
 
 # -- Multi-cluster configuration (JSON arrays)
@@ -243,7 +259,9 @@ clusters:
 
 # -- RabbitMQ configuration (when broker.kind is rabbitmq)
 rabbitmq:
-  url: amqp://guest:guest@localhost/
+  # -- Explicit connection string. Required when broker.kind=rabbitmq.
+  #   Production requires amqps:// and rejects guest:guest credentials.
+  url: ""
   queues: ""
   prefetchCount: 100
   dlqQueue: db-monitor-dlq
@@ -257,7 +275,11 @@ auth:
   jwtSecret: ""
   # -- JWT rotation secret
   jwtSecretNext: ""
-  # -- Name of existing secret containing jwt-secret key
+  # -- Checkpoint encryption key. When empty (and no existingSecret is set),
+  #   the chart generates one and reuses it on upgrade. Required in
+  #   production for consumer roles; offsets cannot be persisted without it.
+  encryptionKey: ""
+  # -- Name of existing secret containing jwt-secret and encryption-key keys
   existingSecret: ""
   # -- JWT algorithm
   jwtAlgorithm: HS256

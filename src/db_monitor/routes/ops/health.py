@@ -96,6 +96,18 @@ def readiness_payload() -> dict[str, object]:
     }
 
 
+@router.get("/healthz", include_in_schema=False)
+async def liveness_probe() -> dict[str, str]:
+    """Minimal unauthenticated liveness probe for orchestrators.
+
+    Kubernetes and Compose probes cannot present an API key, so they use this
+    endpoint instead of the authenticated ``/health``, ``/livez``, and
+    ``/readyz`` routes. It deliberately exposes no dependency details,
+    versions, or error strings.
+    """
+    return {"status": "ok"}
+
+
 @router.get(
     "/health",
     response_model=HealthResponse,

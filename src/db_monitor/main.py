@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -24,6 +25,10 @@ from db_monitor.core.config import settings
 from db_monitor.extensions import engine
 from db_monitor.lifecycle_manager import lifecycle_manager
 from db_monitor.consumer import consumer_task
+from db_monitor.consumer.wal_monitor import (
+    parse_max_slot_wal_keep_size,
+    wal_retention_monitor_task,
+)
 from db_monitor.schema import schema_cache_backplane
 from db_monitor.lifespan import managed_lifespan
 from db_monitor.metrics import (
@@ -96,6 +101,17 @@ def _credential_type(
     return None
 
 
+def _build_wal_retention_task() -> Callable[[], Awaitable[None]] | None:
+    """Return the WAL monitor task when a retention limit is configured."""
+    if not settings.max_slot_wal_keep_size:
+        return None
+    limit_mb = parse_max_slot_wal_keep_size(settings.max_slot_wal_keep_size)
+    return lambda: wal_retention_monitor_task(
+        interval_seconds=settings.wal_monitor_interval_seconds,
+        max_wal_keep_size_mb=limit_mb,
+    )
+
+
 @asynccontextmanager
 async def lifespan_manager(app: FastAPI):
     async with managed_lifespan(
@@ -114,6 +130,7 @@ async def lifespan_manager(app: FastAPI):
         batch_size=settings.broker.batch_size,
         logger=logger,
         service_role=settings.service_role,
+        wal_retention_task=_build_wal_retention_task(),
     ):
         yield
 

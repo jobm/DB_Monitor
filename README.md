@@ -158,6 +158,7 @@ KAFKA_SECURITY_PROTOCOL=SASL_SSL
 KAFKA_SSL_CAFILE=/etc/kafka/ca.pem
 KAFKA_SASL_USERNAME=db-monitor
 KAFKA_SASL_PASSWORD_FILE=/run/secrets/kafka_sasl_password
+ENCRYPTION_KEY_FILE=/run/secrets/monitor_encryption_key
 JWT_SECRET=<random-64-char-hex>
 ```
 

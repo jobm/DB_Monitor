@@ -70,7 +70,12 @@ starts only the tasks it owns.
   envFrom:
     - configMapRef:
         name: {{ include "db-monitor.fullname" $root }}-config
-    {{- if or (not $root.Values.database.existingSecret) (not $root.Values.auth.existingSecret) (and $root.Values.kafka.tls.enabled $root.Values.kafka.tls.password) }}
+    {{- if or
+      (not $root.Values.database.existingSecret)
+      (not $root.Values.auth.existingSecret)
+      (and $root.Values.kafka.tls.enabled $root.Values.kafka.tls.password)
+      (and (not $root.Values.kafka.sasl.existingSecret) (or $root.Values.kafka.sasl.username $root.Values.kafka.sasl.password))
+    }}
     - secretRef:
         name: {{ include "db-monitor.fullname" $root }}-secrets
     {{- end }}
@@ -90,6 +95,23 @@ starts only the tasks it owns.
         secretKeyRef:
           name: {{ $root.Values.auth.existingSecret }}
           key: jwt-secret
+    - name: ENCRYPTION_KEY
+      valueFrom:
+        secretKeyRef:
+          name: {{ $root.Values.auth.existingSecret }}
+          key: encryption-key
+    {{- end }}
+    {{- if and (hasPrefix "SASL" $root.Values.kafka.securityProtocol) $root.Values.kafka.sasl.existingSecret }}
+    - name: KAFKA_SASL_USERNAME
+      valueFrom:
+        secretKeyRef:
+          name: {{ $root.Values.kafka.sasl.existingSecret }}
+          key: sasl-username
+    - name: KAFKA_SASL_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: {{ $root.Values.kafka.sasl.existingSecret }}
+          key: sasl-password
     {{- end }}
     {{- with $root.Values.extraEnv }}
     {{- toYaml . | nindent 4 }}
@@ -97,6 +119,11 @@ starts only the tasks it owns.
   volumeMounts:
     - name: tmp
       mountPath: /tmp
+    {{- if and $root.Values.kafka.tls.enabled $root.Values.kafka.tls.existingSecret }}
+    - name: kafka-tls
+      mountPath: /etc/kafka/tls
+      readOnly: true
+    {{- end }}
     {{- if and $root.Values.retention.archiveBeforeDelete $root.Values.persistence.enabled (eq $role "consumer") }}
     - name: archive
       mountPath: {{ $root.Values.retention.archiveDir }}
@@ -106,9 +133,11 @@ starts only the tasks it owns.
     {{- end }}
   resources:
     {{- toYaml (index $root.Values $role).resources | nindent 4 }}
+  # Probes use the unauthenticated /healthz endpoint. /health, /livez, and
+  # /readyz require an API key (W2-7), which kubelet cannot supply.
   livenessProbe:
     httpGet:
-      path: /health
+      path: /healthz
       port: http
     initialDelaySeconds: 30
     periodSeconds: 15
@@ -116,7 +145,7 @@ starts only the tasks it owns.
     failureThreshold: 3
   readinessProbe:
     httpGet:
-      path: /readyz
+      path: /healthz
       port: http
     initialDelaySeconds: 10
     periodSeconds: 10
@@ -124,7 +153,7 @@ starts only the tasks it owns.
     failureThreshold: 3
   startupProbe:
     httpGet:
-      path: /health
+      path: /healthz
       port: http
     initialDelaySeconds: 5
     periodSeconds: 5

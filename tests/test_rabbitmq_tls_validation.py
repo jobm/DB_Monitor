@@ -103,6 +103,9 @@ def test_config_allows_amqps_in_production(monkeypatch, tmp_path):
     monkeypatch.setenv(
         "RABBITMQ_URL", "amqps://user:pass@rabbitmq:5671/"
     )
+    monkeypatch.setenv(
+        "ENCRYPTION_KEY", "test-encryption-key-1234567890123456"
+    )
 
     config = _build_settings_from_env(monkeypatch)
     assert config.broker.rabbitmq_url == "amqps://user:pass@rabbitmq:5671/"

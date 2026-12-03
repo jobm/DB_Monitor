@@ -31,9 +31,12 @@ ALLOW_BOOTSTRAP=false
 POSTGRES_URL_FILE=/run/secrets/monitor_postgres_url
 JWT_SECRET_FILE=/run/secrets/monitor_jwt_secret
 JWT_SECRET_NEXT_FILE=/run/secrets/monitor_jwt_secret_next
+ENCRYPTION_KEY_FILE=/run/secrets/monitor_encryption_key
 KAFKA_BROKER=kafka:9092
-KAFKA_SECURITY_PROTOCOL=SSL
+KAFKA_SECURITY_PROTOCOL=SASL_SSL
 KAFKA_SSL_CAFILE=/run/secrets/ca.pem
+KAFKA_SASL_USERNAME=db-monitor
+KAFKA_SASL_PASSWORD_FILE=/run/secrets/kafka_sasl_password
 KAFKA_SSL_PASSWORD_FILE=/run/secrets/kafka_ssl_password
 ```
 
@@ -53,10 +56,13 @@ KAFKA_SSL_PASSWORD_FILE=/run/secrets/kafka_ssl_password
 | `KAFKA_CONSUMER_GROUP` | ⚙️ Consumer group ID | `fastapi-consumer-group` |
 | `KAFKA_CLUSTERS` | ⚙️ JSON array of per-cluster config entries | unset |
 | `BROKER_CLUSTERS` | ⚙️ JSON array of mixed Kafka and RabbitMQ cluster entries | unset |
-| `RABBITMQ_URL` | ⚙️ RabbitMQ connection URL (required when using RabbitMQ) | `amqp://guest:guest@localhost/` |
+| `RABBITMQ_URL` | ⚙️ RabbitMQ connection URL (required when using RabbitMQ; `amqps://` in production, no `guest:guest`) | unset |
 | `RABBITMQ_QUEUES` | ⚙️ Queue list for single-broker RabbitMQ mode | derived from `RABBITMQ_QUEUE` |
 | `RABBITMQ_PREFETCH_COUNT` | ⚙️ Prefetch window for RabbitMQ consumers | `100` |
 | `RABBITMQ_DLQ_QUEUE` | ⚙️ RabbitMQ dead-letter queue name | `db-monitor-dlq` |
+| `ENCRYPTION_KEY` / `ENCRYPTION_KEY_FILE` | ✅ Checkpoint encryption key (required in production when `SERVICE_ROLE` is not `api`) | unset |
+| `MAX_SLOT_WAL_KEEP_SIZE` | ⚙️ Enables the replication-slot WAL monitor, e.g. `10GB` or `-1` to disable | unset |
+| `WAL_MONITOR_INTERVAL_SECONDS` | ⚙️ Seconds between WAL retention checks | `300` |
 
 ## Kafka TLS and SASL Settings
 
@@ -77,6 +83,13 @@ supported; in that case use `KAFKA_SECURITY_PROTOCOL=SSL` with
 `KAFKA_SSL_CERTFILE`/`KAFKA_SSL_KEYFILE` and leave the SASL variables unset.
 `SASL_PLAINTEXT` and `PLAINTEXT` are rejected in production, and `PLAIN` is
 rejected unless the connection is TLS-protected.
+
+## Health Endpoints
+
+- `/healthz` — unauthenticated, minimal liveness for Kubernetes and Compose
+  probes. It exposes no dependency details.
+- `/health`, `/livez`, `/readyz`, `/metrics` — require a viewer or admin API key
+  (`X-API-Key` or bearer token). Production error details are redacted.
 
 ## Multiple Kafka Clusters
 

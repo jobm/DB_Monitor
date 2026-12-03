@@ -56,6 +56,10 @@ class AppSettings:
     )
     """max_slot_wal_keep_size setting for PostgreSQL replication slots.
     Limits WAL retained by logical replication slots. Default: unset (no limit)."""
+    wal_monitor_interval_seconds: int = field(
+        default_factory=lambda: int(os.getenv("WAL_MONITOR_INTERVAL_SECONDS", "300"))
+    )
+    """Seconds between replication-slot WAL retention checks. Default: 300."""
     slo_rolling_window_days: int = 30
     """SLO evaluation rolling window in days. Default: 30."""
     tenant_cohort_slo_policies: list[dict[str, object]] = field(default_factory=list)

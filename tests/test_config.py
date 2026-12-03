@@ -94,6 +94,9 @@ def test_config_loads_secret_files_in_production(
     monkeypatch.setenv("KAFKA_SSL_CAFILE", str(tmp_path / "kafka_ca.pem"))
     monkeypatch.setenv("KAFKA_SASL_USERNAME", "svc-db-monitor")
     monkeypatch.setenv("KAFKA_SASL_PASSWORD", "test-sasl-password")
+    monkeypatch.setenv(
+        "ENCRYPTION_KEY", "test-encryption-key-1234567890123456"
+    )
 
     config = _build_settings_from_env(monkeypatch)
 

@@ -23,8 +23,8 @@
 3. Exchange the returned id.secret for a bearer token:
   curl -X POST -H "X-API-Key: <id.secret>" http://localhost:8000/auth/token
 
-4. Check health and readiness:
-  curl http://localhost:8000/health
-  curl http://localhost:8000/readyz
+4. Check liveness (unauthenticated) and readiness (requires an API key):
+  curl http://localhost:8000/healthz
+  curl -H "X-API-Key: <id.secret>" http://localhost:8000/readyz
 
 For more, see: https://github.com/jobm/DB_Monitor#readme

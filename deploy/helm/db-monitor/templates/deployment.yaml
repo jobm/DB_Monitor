@@ -66,6 +66,11 @@ spec:
           persistentVolumeClaim:
             claimName: {{ include "db-monitor.fullname" $ }}-archive
         {{- end }}
+        {{- if and $.Values.kafka.tls.enabled $.Values.kafka.tls.existingSecret }}
+        - name: kafka-tls
+          secret:
+            secretName: {{ $.Values.kafka.tls.existingSecret }}
+        {{- end }}
         {{- with $.Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
