@@ -63,4 +63,4 @@ make monitor-tui-kind
   original key working.
 - After editing Python for Kind, rebuild + reload the image and restart the
   consumer before declaring the fix live.
-- Operational gotchas are recorded in `state.md`.
+- Operational gotchas are recorded in the local, untracked `.ai/state.md`.

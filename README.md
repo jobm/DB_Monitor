@@ -96,7 +96,7 @@ the core platform with your own infrastructure.
 |----------|-------------|
 | [Documentation Index](docs/index.md) | Start here for all maintained guides |
 | [API Reference](docs/api-reference.html) | Interactive API documentation (Redoc) |
-| [API-Docs.md](api-docs.md) | Full endpoint reference with examples |
+| [API-Docs.md](docs/api-docs.md) | Full endpoint reference with examples |
 | [Architecture](docs/architecture.md) | System design, components, data flow |
 | [Configuration](docs/configuration.md) | All environment variables, source manifest contract |
 | [Deployment](docs/deployment.md) | Docker, Helm, Terraform, production hardening |
@@ -290,8 +290,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development guide.
   diagnostics.
 - Multiple replicas share the same in-process schema cache (TTL-based
   invalidation). A dedicated distributed cache is not yet implemented.
-- See `SPEC.md` for a detailed assessment of current-state capabilities
-  and open gaps.
 
 ## License
 

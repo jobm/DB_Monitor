@@ -12,6 +12,14 @@ __pycache__/
 .venv*
 .pkg-smoke-*/
 
+# AI/agent working notes, audits, and local instruction files. Kept out of
+# version control so internal planning and analysis stay local.
+.ai/
+AGENTS.md
+.github/instructions/
+# Locally downloaded kind CLI binary
+/kind
+
 secrets/*
 !secrets/README.md
 !secrets/*.example

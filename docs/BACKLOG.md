@@ -94,7 +94,7 @@ uv run python scripts/scale_test.py --kafka-broker localhost:9093 \
 ```
 
 *If immediate run is required, use the direct‑producer script (see the benchmark
-notes in `state.md`).*
+notes in the local maintainer notes under `.ai/`).*
 
 ---
 

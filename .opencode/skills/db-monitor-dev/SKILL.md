@@ -42,4 +42,4 @@ Use this skill when working on the DB Monitor repository.
 
 ## Done criteria
 
-- lint + typecheck + tests green; state.md updated for operational gotchas.
+- lint + typecheck + tests green; `.ai/state.md` updated for operational gotchas.

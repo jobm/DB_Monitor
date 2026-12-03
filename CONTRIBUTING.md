@@ -193,7 +193,7 @@ uv run python -m pytest tests/test_migration_schema.py -m slow -v
 
 - Changes that add or modify environment variables should update
   `docs/configuration.md`.
-- New API endpoints should update `api-docs.md`.
+- New API endpoints should update `docs/api-docs.md`.
 - Architectural decisions should be recorded as ADRs in `docs/adr/`.
 - The `docs/BACKLOG.md` file is the single source of truth for open work —
   update it when starting, changing, or closing an item, and record the shipped
