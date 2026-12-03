@@ -364,3 +364,66 @@ def test_probes_use_unauthenticated_healthz() -> None:
         container = _container(documents, role)
         for probe in ("livenessProbe", "readinessProbe", "startupProbe"):
             assert container[probe]["httpGet"]["path"] == "/healthz"
+
+
+def _topic_init_job(documents: list[dict]) -> dict:
+    return _documents_of_kind(documents, "Job")[0]
+
+
+def _topic_init_container(documents: list[dict]) -> dict:
+    job = _topic_init_job(documents)
+    return job["spec"]["template"]["spec"]["containers"][0]
+
+
+TOPIC_ARGS = (
+    "--set",
+    "kafka.topicPartitionCount=6",
+    "--set",
+    "kafka.topicNames[0]=orderdb.public.orders",
+)
+
+
+def test_topic_init_job_renders_with_default_secured_protocol() -> None:
+    """The Job must render for the chart's SASL_SSL default, not just PLAINTEXT."""
+    documents = _render(*TOPIC_ARGS)
+
+    container = _topic_init_container(documents)
+    env = _env(container)
+    assert env["KAFKA_SECURITY_PROTOCOL"]["value"] == "SASL_SSL"
+    assert env["KAFKA_SASL_MECHANISM"]["value"] == "SCRAM-SHA-512"
+
+    script = container["command"][2]
+    assert "--command-config" in script
+    assert "sasl.jaas.config" in script
+
+
+def test_topic_init_job_uses_sasl_secret_and_tls_mount() -> None:
+    documents = _render(
+        *TOPIC_ARGS,
+        "--set",
+        "kafka.tls.enabled=true",
+        "--set",
+        "kafka.tls.existingSecret=kafka-tls",
+        "--set",
+        "kafka.sasl.existingSecret=kafka-sasl",
+    )
+
+    container = _topic_init_container(documents)
+    env = _env(container)
+    assert env["KAFKA_SSL_CAFILE"]["value"] == "/etc/kafka/tls/ca.crt"
+    assert env["KAFKA_SASL_USERNAME"]["valueFrom"]["secretKeyRef"] == {
+        "name": "kafka-sasl",
+        "key": "sasl-username",
+    }
+    assert env["KAFKA_SASL_PASSWORD"]["valueFrom"]["secretKeyRef"] == {
+        "name": "kafka-sasl",
+        "key": "sasl-password",
+    }
+
+    pod = _topic_init_job(documents)["spec"]["template"]["spec"]
+    volume = next(item for item in pod["volumes"] if item["name"] == "kafka-tls")
+    assert volume["secret"]["secretName"] == "kafka-tls"
+    mount = next(
+        item for item in container["volumeMounts"] if item["name"] == "kafka-tls"
+    )
+    assert mount["mountPath"] == "/etc/kafka/tls"

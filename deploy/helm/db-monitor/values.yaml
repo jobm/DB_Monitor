@@ -247,9 +247,10 @@ kafka:
   #     topicNames:
   #       - orderdb.public.orders
   #       - orderdb.public.customers
-  #   Note: The topic-init Job only runs for PLAINTEXT clusters. For
-  #   SSL/SASL clusters, manage topics externally (e.g., via Strimzi
-  #   KafkaTopic CRDs or the Kafka CLI with appropriate auth flags).
+  #   Note: the topic-init Job uses the same security.protocol / SASL / TLS
+  #   settings as the consumer, so it works with PLAINTEXT, SSL, and SASL_SSL
+  #   clusters. When kafka.tls.enabled=true it mounts kafka.tls.existingSecret
+  #   at /etc/kafka/tls.
   topicNames: []
 
 # -- Multi-cluster configuration (JSON arrays)
