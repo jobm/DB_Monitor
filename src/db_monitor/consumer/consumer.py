@@ -195,6 +195,19 @@ async def consumer_task(
             runtime["running"] = False
             runtime["reconnecting"] = False
             raise
+        except ValueError as exc:
+            # Configuration errors cannot be fixed by reconnecting; surface
+            # them immediately instead of looping on 60s backoff.
+            runtime["running"] = False
+            runtime["connected"] = False
+            runtime["reconnecting"] = False
+            runtime["last_error"] = str(exc)
+            logger.error(
+                "Consumer cluster '%s' has a fatal configuration error: %s",
+                cluster_name,
+                exc,
+            )
+            raise
         except Exception as exc:
             if (
                 connected_at is not None

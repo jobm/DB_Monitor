@@ -121,7 +121,11 @@ services:
     init: true
     restart: unless-stopped
     environment:
-      APP_ENV: production
+      # Local sandbox stack: the bundled Kafka broker is PLAINTEXT, which
+      # production mode forbids. Override both to exercise production mode
+      # against a TLS/SASL broker.
+      APP_ENV: ${APP_ENV:-development}
+      KAFKA_SECURITY_PROTOCOL: ${KAFKA_SECURITY_PROTOCOL:-PLAINTEXT}
       DB_SCHEMA_MODE: ${DB_SCHEMA_MODE:-validate}
       APP_SHUTDOWN_TIMEOUT_SECONDS: ${APP_SHUTDOWN_TIMEOUT_SECONDS:-45}
       ALLOW_BOOTSTRAP: ${ALLOW_BOOTSTRAP:-false}

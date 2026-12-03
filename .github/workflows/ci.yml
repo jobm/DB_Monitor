@@ -223,3 +223,8 @@ jobs:
         run: uv run --group dev python -m pytest -m slow tests/ -v --tb=short
         env:
           KAFKA_BOOTSTRAP_SERVERS: localhost:9093
+          # The service-container broker is PLAINTEXT (see `kafka` service
+          # above). The app now defaults to SASL_SSL, so the tests must opt
+          # out explicitly or aiokafka rejects construction without SASL
+          # credentials.
+          KAFKA_SECURITY_PROTOCOL: PLAINTEXT

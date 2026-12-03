@@ -1023,6 +1023,46 @@ def test_reconnect_delay_reaches_and_caps_at_60_seconds() -> None:
 
 
 @pytest.mark.anyio
+async def test_consumer_task_fails_fast_on_configuration_error(monkeypatch):
+    """A ValueError (bad SASL/TLS config) must not enter the reconnect loop."""
+    runtime = consumer_mod._get_consumer_runtime("misconfigured")
+
+    async def fake_connect(*_args, **_kwargs):
+        raise ValueError(
+            "Kafka security protocol 'SASL_SSL' requires SASL credentials"
+        )
+
+    async def fake_refresh_dead_letter_backlog_metric(*_args, **_kwargs):
+        return 0
+
+    monkeypatch.setattr(consumer_mod, "_connect_consumer", fake_connect)
+    monkeypatch.setattr(
+        consumer_mod,
+        "refresh_dead_letter_backlog_metric",
+        fake_refresh_dead_letter_backlog_metric,
+    )
+    monkeypatch.setattr(
+        consumer_mod,
+        "_reconnect_delay",
+        lambda _attempt: pytest.fail("configuration errors must not be retried"),
+    )
+
+    with pytest.raises(ValueError, match="requires SASL credentials"):
+        await consumer_mod.consumer_task(
+            cluster_name="misconfigured",
+            broker_kind="kafka",
+            consumer_group="group-a",
+            topics=["orders.events"],
+            enable_dlq=False,
+            enable_batch=False,
+        )
+
+    assert runtime["running"] is False
+    assert runtime["reconnecting"] is False
+    assert "requires SASL credentials" in runtime["last_error"]
+
+
+@pytest.mark.anyio
 async def test_consumer_task_resets_backoff_after_healthy_connection(
     monkeypatch,
 ):

@@ -128,23 +128,14 @@ def test_config_allows_plaintext_in_development(
 
 def test_kafka_consumer_adapter_start_fails_without_ssl_context(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
     """KafkaConsumerAdapter.start() must fail fast when SSL context is None."""
     from db_monitor.core.config import settings
-    from db_monitor.core.config import _get_settings
     from db_monitor.ingestion.brokers.kafka import KafkaConsumerAdapter
 
-    cafile = _write_cafile(tmp_path)
-
-    monkeypatch.setenv("KAFKA_SECURITY_PROTOCOL", "SASL_SSL")
-    monkeypatch.setenv("KAFKA_SSL_CAFILE", cafile)
-
-    # Rebuild settings so factory builds SSL context from env
-    _get_settings.cache_clear()
-
-    # Directly force kafka_ssl_context to None to simulate misconfiguration
-    settings.broker.kafka_ssl_context = None
+    monkeypatch.setattr(settings.broker, "kafka_security_protocol", "SASL_SSL")
+    # Force kafka_ssl_context to None to simulate misconfiguration.
+    monkeypatch.setattr(settings.broker, "kafka_ssl_context", None)
 
     adapter = KafkaConsumerAdapter(
         bootstrap_servers="kafka:9092",
@@ -164,23 +155,14 @@ def test_kafka_consumer_adapter_start_fails_without_ssl_context(
 
 def test_kafka_dead_letter_publisher_start_fails_without_ssl_context(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
     """KafkaDeadLetterPublisher.start() must fail fast when SSL context is None."""
     from db_monitor.core.config import settings
-    from db_monitor.core.config import _get_settings
     from db_monitor.ingestion.brokers.kafka import KafkaDeadLetterPublisher
 
-    cafile = _write_cafile(tmp_path)
-
-    monkeypatch.setenv("KAFKA_SECURITY_PROTOCOL", "SASL_SSL")
-    monkeypatch.setenv("KAFKA_SSL_CAFILE", cafile)
-
-    # Rebuild settings so factory builds SSL context from env
-    _get_settings.cache_clear()
-
-    # Directly force kafka_ssl_context to None to simulate misconfiguration
-    settings.broker.kafka_ssl_context = None
+    monkeypatch.setattr(settings.broker, "kafka_security_protocol", "SASL_SSL")
+    # Force kafka_ssl_context to None to simulate misconfiguration.
+    monkeypatch.setattr(settings.broker, "kafka_ssl_context", None)
 
     publisher = KafkaDeadLetterPublisher(
         bootstrap_servers="kafka:9092",
@@ -198,31 +180,47 @@ def test_kafka_dead_letter_publisher_start_fails_without_ssl_context(
 
 def test_kafka_consumer_adapter_start_ok_with_ssl_context(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
-    """KafkaConsumerAdapter.start() should proceed when SSL context is present."""
+    """Consumer construction should succeed with SSL context + SASL creds.
+
+    Regression for W1-1: the previous version asserted *any* exception, so it
+    passed on the "sasl_plain_username and sasl_plain_password required"
+    ValueError and never proved the adapter could actually be constructed.
+    """
+    import asyncio
+    import ssl
+
+    from db_monitor.core.config import settings
     from db_monitor.ingestion.brokers.kafka import KafkaConsumerAdapter
 
-    cafile = _write_cafile(tmp_path)
+    created: list[dict[str, object]] = []
 
-    monkeypatch.setenv("APP_ENV", "production")
-    monkeypatch.setenv("KAFKA_SECURITY_PROTOCOL", "SASL_SSL")
-    monkeypatch.setenv("KAFKA_SSL_CAFILE", cafile)
-    monkeypatch.setenv("POSTGRES_URL_FILE", str(tmp_path / "pg_url"))
-    (tmp_path / "pg_url").write_text(
-        "postgresql+asyncpg://user:pass@db:5432/postgres\n", encoding="utf-8"
+    class FakeConsumer:
+        def __init__(self, *topics: str, **kwargs: object) -> None:
+            created.append(kwargs)
+
+        async def start(self) -> None:
+            return None
+
+        async def stop(self) -> None:
+            return None
+
+        def assign(self, assignments: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "db_monitor.ingestion.brokers.kafka.AIOKafkaConsumer",
+        FakeConsumer,
     )
-    monkeypatch.setenv("JWT_SECRET_FILE", str(tmp_path / "jwt"))
-    (tmp_path / "jwt").write_text(
-        "test-secret-123456789012345678901234\n", encoding="utf-8"
+    monkeypatch.setattr(settings.broker, "kafka_security_protocol", "SASL_SSL")
+    monkeypatch.setattr(
+        settings.broker,
+        "kafka_ssl_context",
+        ssl.create_default_context(),
     )
-
-    from db_monitor.core.config import _get_settings
-
-    _get_settings.cache_clear()
-
-    config = _build_settings_from_env(monkeypatch)
-    assert config.broker.kafka_ssl_context is not None
+    monkeypatch.setattr(settings.broker, "kafka_sasl_mechanism", "SCRAM-SHA-512")
+    monkeypatch.setattr(settings.broker, "kafka_sasl_username", "svc-db-monitor")
+    monkeypatch.setattr(settings.broker, "kafka_sasl_password", "test-password")
 
     adapter = KafkaConsumerAdapter(
         bootstrap_servers="kafka:9092",
@@ -231,8 +229,10 @@ def test_kafka_consumer_adapter_start_ok_with_ssl_context(
         topic_partitions=None,
     )
 
-    # Should not raise; will fail to connect to Kafka but not on SSL context
-    import asyncio
+    asyncio.run(adapter.start())
 
-    with pytest.raises(Exception, match=None):
-        asyncio.run(adapter.start())
+    assert len(created) == 1
+    assert created[0]["security_protocol"] == "SASL_SSL"
+    assert created[0]["ssl_context"] is not None
+    assert created[0]["sasl_mechanism"] == "SCRAM-SHA-512"
+    assert created[0]["sasl_plain_username"] == "svc-db-monitor"

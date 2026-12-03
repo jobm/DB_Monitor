@@ -77,6 +77,15 @@ def _validate_app_settings(settings) -> None:
                     "Never run Kafka without encryption and authentication in prod."
                 ),
             )
+        if settings.broker.kafka_security_protocol == "SASL_PLAINTEXT":
+            config_error(
+                "KAFKA_SECURITY_PROTOCOL=SASL_PLAINTEXT is forbidden in "
+                "production.",
+                hint=(
+                    "SASL credentials would travel unencrypted. Use "
+                    "KAFKA_SECURITY_PROTOCOL=SASL_SSL instead."
+                ),
+            )
         if settings.broker.kafka_security_protocol in ("SSL", "SASL_SSL"):
             if not settings.broker.kafka_ssl_cafile:
                 config_error(
@@ -86,6 +95,25 @@ def _validate_app_settings(settings) -> None:
                         "KAFKA_SSL_CAFILE (or KAFKA_SSL_CAFILE_FILE)."
                     ),
                 )
+        # Fail closed on missing SASL credentials at startup in production.
+        # Outside production the default SASL_SSL stays bootable (import-time
+        # loading), and the broker adapters fail on first connect instead.
+        if (
+            settings.broker.message_broker == "kafka"
+            and settings.broker.kafka_security_protocol.startswith("SASL")
+            and (
+                not settings.broker.kafka_sasl_username
+                or not settings.broker.kafka_sasl_password
+            )
+        ):
+            config_error(
+                "Kafka SASL authentication requires KAFKA_SASL_USERNAME and "
+                "KAFKA_SASL_PASSWORD in production.",
+                hint=(
+                    "Set both values (or the _FILE variants), or use "
+                    "KAFKA_SECURITY_PROTOCOL=SSL with mTLS client certificates."
+                ),
+            )
 
     # Observability
     if settings.observability.otel_exporter not in {"otlp", "console"}:
@@ -143,6 +171,54 @@ def _validate_app_settings(settings) -> None:
             f"Invalid MESSAGE_BROKER='{settings.broker.message_broker}'.",
             hint="Use one of: kafka, rabbitmq.",
         )
+
+    # Kafka security protocol and SASL credentials
+    kafka_protocol = settings.broker.kafka_security_protocol
+    if kafka_protocol not in {"PLAINTEXT", "SSL", "SASL_PLAINTEXT", "SASL_SSL"}:
+        config_error(
+            f"Invalid KAFKA_SECURITY_PROTOCOL='{kafka_protocol}'.",
+            hint="Use one of: PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL.",
+        )
+    if kafka_protocol.startswith("SASL"):
+        if settings.broker.kafka_sasl_mechanism not in {
+            "PLAIN",
+            "SCRAM-SHA-256",
+            "SCRAM-SHA-512",
+        }:
+            config_error(
+                "Invalid KAFKA_SASL_MECHANISM="
+                f"'{settings.broker.kafka_sasl_mechanism}'.",
+                hint=(
+                    "Use SCRAM-SHA-512 (recommended), SCRAM-SHA-256, or PLAIN. "
+                    "GSSAPI and OAUTHBEARER are not wired up."
+                ),
+            )
+        # Half-configured credentials are always a mistake; requiring both is
+        # enforced at startup in production (see below) and by the broker
+        # adapters at connection time.
+        if bool(settings.broker.kafka_sasl_username) != bool(
+            settings.broker.kafka_sasl_password
+        ):
+            config_error(
+                "KAFKA_SASL_USERNAME and KAFKA_SASL_PASSWORD must be set "
+                "together.",
+                hint=(
+                    "Provide both values (or both _FILE variants), or leave "
+                    "both unset to use SSL with mTLS client certs."
+                ),
+            )
+        if (
+            settings.broker.kafka_sasl_mechanism == "PLAIN"
+            and kafka_protocol == "SASL_PLAINTEXT"
+        ):
+            config_error(
+                "KAFKA_SASL_MECHANISM=PLAIN requires TLS "
+                "(KAFKA_SECURITY_PROTOCOL=SASL_SSL).",
+                hint=(
+                    "PLAIN sends credentials without protection. Use "
+                    "SASL_SSL, or switch to SCRAM-SHA-512."
+                ),
+            )
 
     # RabbitMQ URL required when rabbitmq is the selected broker
     if settings.broker.message_broker == "rabbitmq":

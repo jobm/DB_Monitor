@@ -270,6 +270,21 @@ def _reset_consumer_module_state() -> None:
             obj.clear()
 
 
+@pytest.fixture(autouse=True)
+def _plaintext_kafka_for_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point the settings singleton at a plaintext broker for tests.
+
+    The application default is ``SASL_SSL`` (W1-1). Unit tests replace the
+    aiokafka client with fakes, so they must describe the fake broker as
+    plaintext — otherwise the adapters correctly refuse to build SASL clients
+    without credentials. Tests that exercise SASL/TLS override these values.
+    """
+    from db_monitor.core.config import settings
+
+    monkeypatch.setattr(settings.broker, "kafka_security_protocol", "PLAINTEXT")
+    monkeypatch.setattr(settings.broker, "kafka_ssl_context", None)
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Default repository tests to the core-platform marker.
 

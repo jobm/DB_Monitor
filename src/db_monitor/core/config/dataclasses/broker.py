@@ -46,7 +46,21 @@ class BrokerSettings:
             "KAFKA_SECURITY_PROTOCOL", "SASL_SSL"
         ).upper()
     )
-    """Kafka security protocol: PLAINTEXT, SSL, SASL_SSL, etc. Default: SASL_SSL."""
+    """Kafka security protocol: PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL, etc. Default: SASL_SSL."""
+    kafka_sasl_mechanism: str = field(
+        default_factory=lambda: os.getenv(
+            "KAFKA_SASL_MECHANISM", "SCRAM-SHA-512"
+        ).upper()
+    )
+    """SASL mechanism: SCRAM-SHA-512 (default), SCRAM-SHA-256, or PLAIN."""
+    kafka_sasl_username: str | None = field(
+        default_factory=lambda: get_env_or_file("KAFKA_SASL_USERNAME")
+    )
+    """SASL username (supports _FILE variant). Required for SASL protocols."""
+    kafka_sasl_password: str | None = field(
+        default_factory=lambda: get_env_or_file("KAFKA_SASL_PASSWORD")
+    )
+    """SASL password (supports _FILE variant). Required for SASL protocols."""
     kafka_ssl_cafile: str | None = field(
         default_factory=lambda: os.getenv("KAFKA_SSL_CAFILE")
     )

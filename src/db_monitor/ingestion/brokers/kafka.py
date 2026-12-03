@@ -9,6 +9,46 @@ from db_monitor.core.config import settings
 from db_monitor.ingestion.brokers import BrokerMessage
 
 
+def _security_kwargs() -> dict[str, object]:
+    """Build the aiokafka security kwargs from the current settings.
+
+    Kafka credentials live in one place (``BrokerSettings``) so the consumer
+    and dead-letter producer cannot drift apart.  Fails fast with an
+    actionable message instead of letting aiokafka raise a generic
+    ``ValueError`` deep inside client construction.
+    """
+    protocol = settings.broker.kafka_security_protocol
+    if protocol in ("SSL", "SASL_SSL") and settings.broker.kafka_ssl_context is None:
+        raise ValueError(
+            f"Kafka security protocol '{protocol}' requires an SSL context, "
+            "but kafka_ssl_context is None. Set KAFKA_SSL_CAFILE (or "
+            "KAFKA_SSL_CAFILE_FILE) before startup."
+        )
+
+    kwargs: dict[str, object] = {
+        "security_protocol": protocol,
+        "ssl_context": settings.broker.kafka_ssl_context,
+    }
+    if protocol.startswith("SASL"):
+        username = settings.broker.kafka_sasl_username
+        password = settings.broker.kafka_sasl_password
+        if not username or not password:
+            raise ValueError(
+                f"Kafka security protocol '{protocol}' requires SASL "
+                "credentials, but KAFKA_SASL_USERNAME and/or "
+                "KAFKA_SASL_PASSWORD are unset. Set both (or the _FILE "
+                "variants) before startup."
+            )
+        kwargs.update(
+            {
+                "sasl_mechanism": settings.broker.kafka_sasl_mechanism,
+                "sasl_plain_username": username,
+                "sasl_plain_password": password,
+            }
+        )
+    return kwargs
+
+
 class KafkaConsumerAdapter:
     """Kafka-backed message consumer adapter."""
 
@@ -27,20 +67,12 @@ class KafkaConsumerAdapter:
         self._consumer: AIOKafkaConsumer | None = None
 
     async def start(self) -> None:
-        protocol = settings.broker.kafka_security_protocol
-        if protocol in ("SSL", "SASL_SSL") and settings.broker.kafka_ssl_context is None:
-            raise ValueError(
-                f"Kafka security protocol '{protocol}' requires an SSL context, "
-                "but kafka_ssl_context is None. Set KAFKA_SSL_CAFILE (or "
-                "KAFKA_SSL_CAFILE_FILE) before startup."
-            )
         consumer_kwargs = {
             "bootstrap_servers": self._bootstrap_servers,
             "group_id": self._consumer_group,
             "auto_offset_reset": "earliest",
             "enable_auto_commit": False,
-            "security_protocol": settings.broker.kafka_security_protocol,
-            "ssl_context": settings.broker.kafka_ssl_context,
+            **_security_kwargs(),
         }
         if self._topic_partitions is None:
             self._consumer = AIOKafkaConsumer(*self._topics, **consumer_kwargs)
@@ -132,17 +164,9 @@ class KafkaDeadLetterPublisher:
         self._producer: AIOKafkaProducer | None = None
 
     async def start(self) -> None:
-        protocol = settings.broker.kafka_security_protocol
-        if protocol in ("SSL", "SASL_SSL") and settings.broker.kafka_ssl_context is None:
-            raise ValueError(
-                f"Kafka security protocol '{protocol}' requires an SSL context, "
-                "but kafka_ssl_context is None. Set KAFKA_SSL_CAFILE (or "
-                "KAFKA_SSL_CAFILE_FILE) before startup."
-            )
         self._producer = AIOKafkaProducer(
             bootstrap_servers=self._bootstrap_servers,
-            security_protocol=settings.broker.kafka_security_protocol,
-            ssl_context=settings.broker.kafka_ssl_context,
+            **_security_kwargs(),
         )
         await self._producer.start()
 

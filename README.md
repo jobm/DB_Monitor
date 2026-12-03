@@ -154,6 +154,10 @@ APP_ENV=production
 DB_SCHEMA_MODE=validate
 POSTGRES_URL=postgresql+asyncpg://user:pass@host:5432/dbmonitor
 KAFKA_BROKER=kafka:9092
+KAFKA_SECURITY_PROTOCOL=SASL_SSL
+KAFKA_SSL_CAFILE=/etc/kafka/ca.pem
+KAFKA_SASL_USERNAME=db-monitor
+KAFKA_SASL_PASSWORD_FILE=/run/secrets/kafka_sasl_password
 JWT_SECRET=<random-64-char-hex>
 ```
 

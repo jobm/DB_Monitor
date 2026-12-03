@@ -16,6 +16,8 @@ APP_ENV=development
 DB_SCHEMA_MODE=apply
 ALLOW_BOOTSTRAP=true
 KAFKA_BROKER=localhost:9093
+# The bundled/local Kafka broker is PLAINTEXT; production forbids it.
+KAFKA_SECURITY_PROTOCOL=PLAINTEXT
 POSTGRES_URL=postgresql+asyncpg://postgres:postgres@localhost:5437/postgres
 JWT_SECRET=dev-insecure-secret-change-me-please-rotate
 ```
@@ -56,15 +58,25 @@ KAFKA_SSL_PASSWORD_FILE=/run/secrets/kafka_ssl_password
 | `RABBITMQ_PREFETCH_COUNT` | ⚙️ Prefetch window for RabbitMQ consumers | `100` |
 | `RABBITMQ_DLQ_QUEUE` | ⚙️ RabbitMQ dead-letter queue name | `db-monitor-dlq` |
 
-## Kafka TLS Settings
+## Kafka TLS and SASL Settings
 
 | Variable | Purpose |
 | --- | --- |
-| `KAFKA_SECURITY_PROTOCOL` | ⚙️ `PLAINTEXT`, `SSL`, or `SASL_SSL` |
-| `KAFKA_SSL_CAFILE` | ⚙️ CA certificate path |
-| `KAFKA_SSL_CERTFILE` | ⚙️ Client certificate path |
-| `KAFKA_SSL_KEYFILE` | ⚙️ Client key path |
+| `KAFKA_SECURITY_PROTOCOL` | ⚙️ `PLAINTEXT`, `SSL`, `SASL_PLAINTEXT`, or `SASL_SSL` (default) |
+| `KAFKA_SASL_MECHANISM` | ⚙️ `SCRAM-SHA-512` (default), `SCRAM-SHA-256`, or `PLAIN` (TLS only) |
+| `KAFKA_SASL_USERNAME` / `KAFKA_SASL_USERNAME_FILE` | ⚙️ SASL username; required for `SASL_*` protocols in production |
+| `KAFKA_SASL_PASSWORD` / `KAFKA_SASL_PASSWORD_FILE` | ⚙️ SASL password; required for `SASL_*` protocols in production |
+| `KAFKA_SSL_CAFILE` | ⚙️ CA certificate path (required for `SSL`/`SASL_SSL` in production) |
+| `KAFKA_SSL_CERTFILE` | ⚙️ Client certificate path (mTLS with `SSL`) |
+| `KAFKA_SSL_KEYFILE` | ⚙️ Client key path (mTLS with `SSL`) |
 | `KAFKA_SSL_PASSWORD` / `KAFKA_SSL_PASSWORD_FILE` | ⚙️ Private key password |
+
+`SASL_SSL` with SCRAM is the default: set `KAFKA_SASL_USERNAME` and
+`KAFKA_SASL_PASSWORD`. Authentication by mTLS client certificate alone is also
+supported; in that case use `KAFKA_SECURITY_PROTOCOL=SSL` with
+`KAFKA_SSL_CERTFILE`/`KAFKA_SSL_KEYFILE` and leave the SASL variables unset.
+`SASL_PLAINTEXT` and `PLAINTEXT` are rejected in production, and `PLAIN` is
+rejected unless the connection is TLS-protected.
 
 ## Multiple Kafka Clusters
 

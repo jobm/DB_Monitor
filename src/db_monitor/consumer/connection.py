@@ -105,6 +105,20 @@ async def _connect_consumer(
             runtime["reconnecting"] = False
             runtime["last_error"] = None
             _log_consumer_started(cluster_name, broker_kind, topics, queue_names, topic_partitions)
+        except ValueError as e:
+            # Configuration errors (missing SASL credentials, SSL context, …)
+            # will never fix themselves; retrying just delays startup by
+            # ~30 minutes of exponential backoff.
+            runtime["connected"] = False
+            runtime["reconnecting"] = False
+            runtime["running"] = False
+            runtime["last_error"] = str(e)
+            logger.error(
+                "Broker cluster '%s' is misconfigured: %s",
+                cluster_name,
+                e,
+            )
+            raise
         except Exception as e:
             retry_count += 1
             runtime["connected"] = False
