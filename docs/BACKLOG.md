@@ -26,8 +26,6 @@ listed here, it is not planned; if it is listed here, it is not done.
 - Package layout is final: `src/db_monitor`, 152 Python files (123 non-init
   modules), no `app/` shims.
 - `mypy` is clean across the package; Ruff `F401` is clean in `src/` and `tests/`.
-- Context-memory checks are green: 20 blocks, 123/123 modules referenced,
-  48/48 retrieval queries at rank 1 (`make monitor-check-context`).
 - All seven OS-release gaps have code in place. The remaining open item is the
   throughput benchmark (REL-1).
 - COPY-based bulk write path implemented in

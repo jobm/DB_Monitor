@@ -1,4 +1,4 @@
-.PHONY: monitor-help monitor-up monitor-start monitor-check-context monitor-up-sandbox monitor-down monitor-down-sandbox monitor-logs monitor-logs-sandbox monitor-register monitor-dev monitor-migrate monitor-test monitor-test-core monitor-test-integration monitor-test-sandbox monitor-test-sandbox-pytest monitor-test-smoke monitor-test-scale monitor-test-scale-target monitor-test-container-readyz monitor-lint monitor-lint-fix monitor-typecheck monitor-package-smoke monitor-recovery monitor-tui monitor-tui-kind monitor-tui-build monitor-port-forward monitor-port-forward-stop monitor-seed-kind monitor-api-key monitor-api-key-kind monitor-status monitor-check monitor-demo-reset monitor-demo-reset-kind monitor-demo-kind monitor-test-quota monitor-test-lifecycle test lint typecheck
+.PHONY: monitor-help monitor-up monitor-start monitor-up-sandbox monitor-down monitor-down-sandbox monitor-logs monitor-logs-sandbox monitor-register monitor-dev monitor-migrate monitor-test monitor-test-core monitor-test-integration monitor-test-sandbox monitor-test-sandbox-pytest monitor-test-smoke monitor-test-scale monitor-test-scale-target monitor-test-container-readyz monitor-lint monitor-lint-fix monitor-typecheck monitor-package-smoke monitor-recovery monitor-tui monitor-tui-kind monitor-tui-build monitor-port-forward monitor-port-forward-stop monitor-seed-kind monitor-api-key monitor-api-key-kind monitor-status monitor-check monitor-demo-reset monitor-demo-reset-kind monitor-demo-kind monitor-test-quota monitor-test-lifecycle test lint typecheck
 
 PODMAN_COMPOSE ?= $(shell command -v podman-compose 2>/dev/null || echo "docker compose")
 
@@ -251,7 +251,3 @@ monitor-docs-serve: ## Serve the MkDocs documentation site locally
 
 monitor-docs-deploy: ## Deploy the MkDocs documentation site to GitHub Pages
 	uv run --group dev mkdocs gh-deploy --force
-
-monitor-check-context: ## Verify .goosemem structure, grounding, retrieval and module coverage
-	python3 scripts/verify_goosemem_retrieval.py
-	bash scripts/validate_goosemem_coverage.sh
