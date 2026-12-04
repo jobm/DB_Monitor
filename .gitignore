@@ -20,6 +20,9 @@ AGENTS.md
 # Locally downloaded kind CLI binary
 /kind
 
+# Local AI agent tooling
+.opencode/
+
 secrets/*
 !secrets/README.md
 !secrets/*.example
