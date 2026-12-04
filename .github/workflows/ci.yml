@@ -173,6 +173,9 @@ jobs:
     needs: [lint]
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      KAFKA_BOOTSTRAP_SERVERS: localhost:9093
+      KAFKA_SECURITY_PROTOCOL: PLAINTEXT
     services:
       postgres:
         image: postgres:15
@@ -221,10 +224,3 @@ jobs:
 
       - name: Run slow (integration) tests
         run: uv run --group dev python -m pytest -m slow tests/ -v --tb=short
-        env:
-          KAFKA_BOOTSTRAP_SERVERS: localhost:9093
-          # The service-container broker is PLAINTEXT (see `kafka` service
-          # above). The app now defaults to SASL_SSL, so the tests must opt
-          # out explicitly or aiokafka rejects construction without SASL
-          # credentials.
-          KAFKA_SECURITY_PROTOCOL: PLAINTEXT
