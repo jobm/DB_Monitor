@@ -29,6 +29,12 @@ def _security_kwargs() -> dict[str, object]:
         "security_protocol": protocol,
         "ssl_context": settings.broker.kafka_ssl_context,
     }
+
+    # Explicitly handle PLAINTEXT - no SASL, no SSL
+    if protocol == "PLAINTEXT":
+        kwargs.pop("ssl_context", None)
+        return kwargs
+
     if protocol.startswith("SASL"):
         username = settings.broker.kafka_sasl_username
         password = settings.broker.kafka_sasl_password
@@ -46,6 +52,15 @@ def _security_kwargs() -> dict[str, object]:
                 "sasl_plain_password": password,
             }
         )
+    elif protocol in ("SSL", "SASL_SSL"):
+        # SSL/TLS without SASL - ensure SSL context is present
+        if settings.broker.kafka_ssl_context is None:
+            raise ValueError(
+                f"Kafka security protocol '{protocol}' requires an SSL context, "
+                "but kafka_ssl_context is None. Set KAFKA_SSL_CAFILE (or "
+                "KAFKA_SSL_CAFILE_FILE) before startup."
+            )
+
     return kwargs
 
 
