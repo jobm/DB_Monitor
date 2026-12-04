@@ -82,6 +82,7 @@ def test_config_requires_amqps_in_production(monkeypatch, tmp_path):
     monkeypatch.setenv("MESSAGE_BROKER", "rabbitmq")
     monkeypatch.setenv("POSTGRES_URL", "postgresql+asyncpg://user:pass@db:5432/postgres")
     monkeypatch.setenv("JWT_SECRET", "test-secret-123456789012345678901234")
+    monkeypatch.setenv("KAFKA_SECURITY_PROTOCOL", "SASL_SSL")
     monkeypatch.setenv("KAFKA_SSL_CAFILE", str(tmp_path / "kafka_ca.pem"))
     monkeypatch.setenv("RABBITMQ_URL", "amqp://user:pass@localhost:5672/")
 
@@ -99,6 +100,7 @@ def test_config_allows_amqps_in_production(monkeypatch, tmp_path):
     monkeypatch.setenv("MESSAGE_BROKER", "rabbitmq")
     monkeypatch.setenv("POSTGRES_URL", "postgresql+asyncpg://user:pass@db:5432/postgres")
     monkeypatch.setenv("JWT_SECRET", "test-secret-123456789012345678901234")
+    monkeypatch.setenv("KAFKA_SECURITY_PROTOCOL", "SASL_SSL")
     monkeypatch.setenv("KAFKA_SSL_CAFILE", str(tmp_path / "kafka_ca.pem"))
     monkeypatch.setenv(
         "RABBITMQ_URL", "amqps://user:pass@rabbitmq:5671/"
