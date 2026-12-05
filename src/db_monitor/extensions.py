@@ -1,6 +1,10 @@
 """Database engine, session, and DB initialization for DB Monitor Server."""
 
+import logging
+
 from db_monitor.core.config import settings
+
+logger = logging.getLogger(__name__)
 from db_monitor.metrics import (
     active_connections,
     db_pool_checked_in_connections,
@@ -94,6 +98,38 @@ if settings.db.postgres_url is not None:
 else:
     engine = None
     AsyncSessionLocal = None  # type: ignore[assignment]
+
+
+async def reinit_engine() -> None:
+    """Re-create the DB engine and session factory in the current process.
+
+    Called in child processes after fork, since the inherited engine's
+    asyncpg connection pool is not safe to share across processes. Each
+    consumer worker gets its own engine and session factory.
+    """
+    global engine, AsyncSessionLocal
+    if settings.db.postgres_url is None:
+        logger.warning(
+            "Cannot re-init DB engine: POSTGRES_URL is not configured"
+        )
+        return
+    if engine is not None:
+        try:
+            await engine.dispose()
+        except Exception:
+            logger.warning(
+                "Failed to dispose inherited DB engine", exc_info=True
+            )
+    engine = build_engine()
+    AsyncSessionLocal = cast(
+        Callable[[], AsyncSession],
+        sessionmaker(
+            bind=engine,
+            class_=AsyncSession,
+            expire_on_commit=False,
+        ),
+    )
+    logger.info("Re-initialized DB engine for consumer worker process")
 
 
 async def init_db():
