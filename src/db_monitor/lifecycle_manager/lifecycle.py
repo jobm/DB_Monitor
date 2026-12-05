@@ -6,6 +6,7 @@ import asyncio
 import logging
 import signal
 import sys
+from collections.abc import Awaitable, Callable
 
 from db_monitor.core.config import settings
 from db_monitor.extensions import init_db
@@ -20,6 +21,20 @@ class ApplicationLifecycleManager:
     def __init__(self, shutdown_timeout: float = 30.0):
         self.shutdown_manager = GracefulShutdownManager(shutdown_timeout)
         self._startup_complete = False
+        self._shutdown_callbacks: list[Callable[[], Awaitable[None]]] = []
+
+    def register_shutdown_callback(
+        self, callback: Callable[[], Awaitable[None]]
+    ) -> None:
+        """Register an async callback to run during application shutdown.
+
+        Callbacks are invoked after background tasks are cancelled and
+        before the shutdown sequence completes.  Use this for resources
+        that need synchronous-or-blocking cleanup (e.g. stopping consumer
+        worker processes) rather than registering them as background
+        tasks.
+        """
+        self._shutdown_callbacks.append(callback)
 
     def setup_signal_handlers(self, loop: asyncio.AbstractEventLoop) -> None:
         """Setup signal handlers for graceful shutdown"""
@@ -81,6 +96,14 @@ class ApplicationLifecycleManager:
 
         if not self.shutdown_manager.is_shutdown_in_progress:
             await self.shutdown_manager.shutdown()
+
+        # Run registered shutdown callbacks (e.g. stopping MP consumer
+        # worker processes) after tasks are cancelled.
+        for callback in self._shutdown_callbacks:
+            try:
+                await callback()
+            except Exception:
+                logger.exception("Shutdown callback %s failed", callback)
 
         # Wait for shutdown to complete
         try:

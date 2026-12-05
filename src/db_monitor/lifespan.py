@@ -10,6 +10,34 @@ from typing import Any, cast
 
 from fastapi import FastAPI
 
+from db_monitor.consumer.multiprocess import (
+    build_multi_process_consumer,
+    max_workers,
+)
+from db_monitor.core.config import settings
+
+
+def _active_worker_count(
+    topic_partitions: dict[str, list[int]], worker_count: int
+) -> int:
+    """Return how many workers would actually receive at least one partition.
+
+    Modulo sharding (``partition % worker_count == worker_index``) can leave
+    some workers with zero partitions when partition IDs are sparse or share
+    a common residue.  Spawning idle workers wastes resources, so we reduce
+    the worker count to only those that will do work.
+    """
+    active = 0
+    for worker_index in range(worker_count):
+        has_partition = any(
+            p % worker_count == worker_index
+            for partitions in topic_partitions.values()
+            for p in partitions
+        )
+        if has_partition:
+            active += 1
+    return max(1, active)
+
 
 @asynccontextmanager
 async def managed_lifespan(
@@ -71,20 +99,35 @@ async def managed_lifespan(
         if runs_consumer:
             for cluster in broker_clusters:
                 cluster_name = str(cluster["name"])
-                task: asyncio.Task[None] = asyncio.create_task(  # type: ignore[var-annotated,arg-type]
-                    consumer_task(  # type: ignore[arg-type]
+                topic_partitions = cast(
+                    "dict[str, list[int]] | None",
+                    cluster.get("topic_partitions"),
+                )
+                worker_count = int(
+                    settings.consumer_workers if hasattr(settings, "consumer_workers") else 1
+                )
+                worker_count = max(1, min(worker_count, max_workers(topic_partitions)))
+                if topic_partitions is not None:
+                    worker_count = _active_worker_count(
+                        topic_partitions, worker_count
+                    )
+                if worker_count > 1 and topic_partitions is not None:
+                    logger.info(
+                        "Spawning %d consumer worker processes for cluster '%s'",
+                        worker_count,
+                        cluster_name,
+                    )
+                    mp_consumer = build_multi_process_consumer(
+                        worker_count=worker_count,
                         cluster_name=cluster_name,
                         broker_kind=str(cluster["broker_kind"]),
                         bootstrap_servers=cast(
-                            "str | list[str] | None",
-                            cluster["bootstrap_servers"],
+                            "str | list[str]",
+                            cluster["bootstrap_servers"] or [],
                         ),
                         consumer_group=str(cluster["consumer_group"]),
                         topics=cast("list[str]", cluster["topics"]),
-                        topic_partitions=cast(
-                            "dict[str, list[int]] | None",
-                            cluster.get("topic_partitions"),
-                        ),
+                        topic_partitions=topic_partitions,
                         connection_url=cast(
                             "str | None", cluster.get("connection_url")
                         ),
@@ -95,16 +138,52 @@ async def managed_lifespan(
                             cast(int, cluster.get("prefetch_count") or 100)
                         ),
                         dlq_destination=str(
-                            cluster.get("dlq_destination")
-                            or "db-monitor-dlq"
+                            cluster.get("dlq_destination") or "db-monitor-dlq"
                         ),
                         enable_dlq=dlq_enabled,
                         enable_batch=batch_enabled,
                         batch_size=batch_size,
-                    ),
-                    name=f"kafka_consumer_{cluster_name}",
-                )
-                lifecycle_manager.register_task(task)
+                    )
+                    mp_consumer.start()
+
+                    async def _stop_mp_consumer() -> None:
+                        await asyncio.to_thread(mp_consumer.stop)
+
+                    lifecycle_manager.register_shutdown_callback(
+                        _stop_mp_consumer
+                    )
+                else:
+                    task: asyncio.Task[None] = asyncio.create_task(  # type: ignore[var-annotated,arg-type]
+                        consumer_task(  # type: ignore[arg-type]
+                            cluster_name=cluster_name,
+                            broker_kind=str(cluster["broker_kind"]),
+                            bootstrap_servers=cast(
+                                "str | list[str] | None",
+                                cluster["bootstrap_servers"],
+                            ),
+                            consumer_group=str(cluster["consumer_group"]),
+                            topics=cast("list[str]", cluster["topics"]),
+                            topic_partitions=topic_partitions,
+                            connection_url=cast(
+                                "str | None", cluster.get("connection_url")
+                            ),
+                            queue_names=cast(
+                                "list[str] | None", cluster.get("queue_names")
+                            ),
+                            prefetch_count=int(
+                                cast(int, cluster.get("prefetch_count") or 100)
+                            ),
+                            dlq_destination=str(
+                                cluster.get("dlq_destination")
+                                or "db-monitor-dlq"
+                            ),
+                            enable_dlq=dlq_enabled,
+                            enable_batch=batch_enabled,
+                            batch_size=batch_size,
+                        ),
+                        name=f"kafka_consumer_{cluster_name}",
+                    )
+                    lifecycle_manager.register_task(task)
 
             if retention_cleanup_enabled:
                 retention_task: asyncio.Task[None] = asyncio.create_task(  # type: ignore[var-annotated,arg-type]
