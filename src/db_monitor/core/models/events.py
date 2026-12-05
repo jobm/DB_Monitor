@@ -20,15 +20,6 @@ from sqlalchemy.sql import func
 from db_monitor.core.models.base import Base
 
 
-class KafkaEventLegacy(Base):
-    """Legacy raw event table (kept for backward compatibility)."""
-
-    __tablename__ = "kafka_events"
-
-    id = Column(Integer, primary_key=True, index=True)
-    value = Column(Text, nullable=False)
-
-
 class Event(Base):
     """Structured event storage.
 

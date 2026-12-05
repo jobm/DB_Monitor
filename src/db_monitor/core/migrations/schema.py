@@ -7,7 +7,7 @@ from collections.abc import Callable
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from db_monitor.core.migrations.legacy import migrate_legacy_kafka_events
+from db_monitor.core.migrations.legacy import ensure_event_ingestion_columns
 
 
 async def _apply_base_schema(
@@ -25,13 +25,6 @@ async def _apply_base_schema(
 
     statements = [
         # ── Tables without FK dependencies ──────────────────────────────
-        # kafka_events (KafkaEventLegacy)
-        """
-        CREATE TABLE IF NOT EXISTS kafka_events (
-            id SERIAL PRIMARY KEY,
-            value TEXT NOT NULL
-        )
-        """,
         # api_keys (ApiKey)
         """
         CREATE TABLE IF NOT EXISTS api_keys (
@@ -374,15 +367,6 @@ async def _apply_event_ingestion_columns(
     ]
     for statement in statements:
         await connection.execute(text(statement))
-
-
-async def _apply_legacy_event_backfill(
-    connection: AsyncConnection,
-    session_factory: Callable,
-) -> None:
-    """Backfill structured events from the legacy raw event table."""
-    del connection
-    await migrate_legacy_kafka_events(session_factory)
 
 
 async def _apply_bigint_kafka_offsets(

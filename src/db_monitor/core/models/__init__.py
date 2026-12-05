@@ -12,7 +12,7 @@ from db_monitor.core.models.auth import (
 )
 from db_monitor.core.models.base import Base
 from db_monitor.core.models.consumer import ConsumerCheckpoint, DeadLetterEvent
-from db_monitor.core.models.events import ColumnChange, Event, KafkaEventLegacy
+from db_monitor.core.models.events import ColumnChange, Event
 from db_monitor.core.models.ops import (
     ApiAuditLog,
     ApiAuditLogSpill,
@@ -35,7 +35,6 @@ __all__ = [
     "DeadLetterEvent",
     "IngestionQuotaWindow",
     "Event",
-    "KafkaEventLegacy",
     "MonitoredColumn",
     "MonitoredTable",
 ]
