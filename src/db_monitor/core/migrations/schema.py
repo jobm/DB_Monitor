@@ -156,7 +156,7 @@ async def _apply_base_schema(
         """,
 
         # ── Tables with FK dependencies ─────────────────────────────────
-        # events (KafkaEvent) — FK to monitored_tables
+        # events (Event) — FK to monitored_tables
         """
         CREATE TABLE IF NOT EXISTS events (
             id SERIAL PRIMARY KEY,

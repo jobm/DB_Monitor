@@ -8,18 +8,18 @@ model definition and SQL-level behaviour so the bug does not regress.
 from __future__ import annotations
 
 import pytest
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from sqlalchemy import Index, UniqueConstraint
 
 
 def test_events_model_has_unique_constraint_for_on_conflict() -> None:
-    """The KafkaEvent model must use UniqueConstraint (not Index) for the
+    """The Event model must use UniqueConstraint (not Index) for the
     kafka position so that ON CONFLICT works on the partitioned table.
 
     Asserts both sides in one test: the constraint exists AND no stale
     unique index with the same name shadows it.
     """
-    table_args = KafkaEvent.__table_args__
+    table_args = Event.__table_args__
 
     # ── positive: UniqueConstraint must exist ──────────────────────
     constraint_found = False
@@ -34,7 +34,7 @@ def test_events_model_has_unique_constraint_for_on_conflict() -> None:
                 f"do not match ON CONFLICT target {expected}"
             )
     assert constraint_found, (
-        "KafkaEvent.__table_args__ must include a UniqueConstraint "
+        "Event.__table_args__ must include a UniqueConstraint "
         "named 'ux_events_kafka_position' for ON CONFLICT to work "
         "on the partitioned events table."
     )
@@ -44,7 +44,7 @@ def test_events_model_has_unique_constraint_for_on_conflict() -> None:
         if isinstance(arg, Index) and arg.name == "ux_events_kafka_position":
             pytest.fail(
                 "Found Index named 'ux_events_kafka_position' in "
-                "KafkaEvent.__table_args__. This should be a "
+                "Event.__table_args__. This should be a "
                 "UniqueConstraint, not an Index."
             )
 

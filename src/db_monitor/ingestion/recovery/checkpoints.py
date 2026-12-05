@@ -16,7 +16,7 @@ from db_monitor.core.crypto import (
     compute_hmac,
     verify_hmac,
 )
-from db_monitor.core.models import ConsumerCheckpoint, KafkaEvent
+from db_monitor.core.models import ConsumerCheckpoint, Event
 from db_monitor.extensions import AsyncSessionLocal
 from db_monitor.ingestion.recovery.broker import (
     _build_broker_location,
@@ -56,7 +56,7 @@ def _decrypt_broker_position(
 
 
 def _checkpoint_rows_for_events(
-    events: list[KafkaEvent],
+    events: list[Event],
     consumer_group: str = _config_module.settings.broker.kafka_consumer_group,
     broker_kind: str = "kafka",
 ) -> list[dict[str, object]]:
@@ -86,7 +86,7 @@ def _checkpoint_rows_for_events(
 
 
 async def persist_consumer_checkpoints(
-    events: list[KafkaEvent],
+    events: list[Event],
     consumer_group: str = _config_module.settings.broker.kafka_consumer_group,
     broker_kind: str = "kafka",
     session_factory: Callable = AsyncSessionLocal,

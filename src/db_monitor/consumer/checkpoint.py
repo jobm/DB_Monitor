@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.ingestion.brokers import BrokerMessage
 from db_monitor.ingestion.recovery import persist_consumer_checkpoints
 from db_monitor.ingestion.runtime_state import (
@@ -37,7 +37,7 @@ async def _requeue_broker_messages(messages: list[BrokerMessage]) -> None:
 async def _ack_message_and_record_progress(
     *,
     msg: BrokerMessage,
-    event: KafkaEvent,
+    event: Event,
     runtime: dict[str, object],
     cluster_name: str,
     consumer_group: str,

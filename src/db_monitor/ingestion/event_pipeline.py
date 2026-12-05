@@ -7,12 +7,12 @@ import os
 from collections.abc import Callable
 from typing import Any, Optional, cast
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.ingestion.source_metadata import extract_source_coordinates
 
 logger = logging.getLogger(__name__)
 
-EventProcessor = Callable[[KafkaEvent], KafkaEvent | None]
+EventProcessor = Callable[[Event], Event | None]
 
 
 class EventPipelineConfig:
@@ -139,12 +139,12 @@ class EventPipelineConfig:
 
 
 class EventPipeline:
-    """Handles filtering, validation, and transformation of KafkaEvents."""
+    """Handles filtering, validation, and transformation of Events."""
 
     def __init__(self, config: Optional[EventPipelineConfig] = None):
         self.config = config or EventPipelineConfig()
 
-    def should_process(self, event: KafkaEvent) -> bool:
+    def should_process(self, event: Event) -> bool:
         """Determines if the event passes filtering and validation rules."""
 
         # 1. Event Type Filtering
@@ -189,7 +189,7 @@ class EventPipeline:
 
         return True
 
-    def transform(self, event: KafkaEvent) -> KafkaEvent:
+    def transform(self, event: Event) -> Event:
         """Apply transformation rules like data masking.
 
         Masks PII fields in both ``event_data`` and ``raw_payload``
@@ -231,7 +231,7 @@ class EventPipeline:
 
         return "***MASKED***"
 
-    def _apply_custom_processors(self, event: KafkaEvent) -> KafkaEvent:
+    def _apply_custom_processors(self, event: Event) -> Event:
         """Run configured custom processors in order."""
         current_event = event
         for processor in self.config.custom_processors:

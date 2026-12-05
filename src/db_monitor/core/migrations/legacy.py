@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from db_monitor.core.models import KafkaEvent, KafkaEventLegacy
+from db_monitor.core.models import Event, KafkaEventLegacy
 from db_monitor.ingestion.event_parser import parse_event_payload
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -75,7 +75,7 @@ async def migrate_legacy_kafka_events(
 
             if len(batch) >= batch_size:
                 stmt = (
-                    pg_insert(KafkaEvent)
+                    pg_insert(Event)
                     .values(batch)
                     .on_conflict_do_nothing(index_elements=["id"])
                 )
@@ -85,7 +85,7 @@ async def migrate_legacy_kafka_events(
 
         if batch:
             stmt = (
-                pg_insert(KafkaEvent)
+                pg_insert(Event)
                 .values(batch)
                 .on_conflict_do_nothing(index_elements=["id"])
             )

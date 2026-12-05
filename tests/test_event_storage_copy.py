@@ -14,14 +14,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.ingestion.event_storage.persist import (
     _store_batch_graph_with_retries,
 )
 from db_monitor.ingestion.pg_copy import jsonb
 
 
-def _make_event(offset: int, event_time: datetime) -> KafkaEvent:
+def _make_event(offset: int, event_time: datetime) -> Event:
     payload = {
         "before": None,
         "after": {
@@ -37,7 +37,7 @@ def _make_event(offset: int, event_time: datetime) -> KafkaEvent:
         },
         "op": "c",
     }
-    return KafkaEvent(
+    return Event(
         event_type="INSERT",
         event_time=event_time,
         user_id=None,

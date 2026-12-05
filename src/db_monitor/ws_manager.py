@@ -26,7 +26,7 @@ from db_monitor.backplane import create_backplane
 from db_monitor.backplane.base import BackplaneProtocol
 from db_monitor.core.config import settings
 from db_monitor.extensions import AsyncSessionLocal
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.ingestion.event_pipeline import event_pipeline
 from fastapi import WebSocket
 from sqlalchemy import select
@@ -269,7 +269,7 @@ class WebSocketManager:
         """Load one event and forward it to local WebSocket clients."""
         async with AsyncSessionLocal() as session:  # type: ignore[type-var,attr-defined]
             result = await session.execute(
-                select(KafkaEvent).where(KafkaEvent.id == event_id)
+                select(Event).where(Event.id == event_id)
             )
             event = result.scalar_one_or_none()
 

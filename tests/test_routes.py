@@ -15,7 +15,7 @@ from db_monitor.core.models import (
     CustomerJWTSecretState,
     CustomerLifecycleState,
     CustomerProvisionJob,
-    KafkaEvent,
+    Event,
 )
 
 
@@ -650,7 +650,7 @@ async def test_get_events_rejects_invalid_start_time():
 @pytest.mark.anyio
 async def test_get_events_parses_time_filters(monkeypatch):
     events = [
-        KafkaEvent(
+        Event(
             id=1,
             event_type="UPDATE",
             event_time=datetime(2024, 1, 2, 12, 0, tzinfo=timezone.utc),
@@ -695,7 +695,7 @@ async def test_get_events_parses_time_filters(monkeypatch):
 @pytest.mark.anyio
 async def test_get_events_supports_record_filters(monkeypatch):
     events = [
-        KafkaEvent(
+        Event(
             id=2,
             event_type="UPDATE",
             event_time=datetime(2024, 1, 2, 12, 0, tzinfo=timezone.utc),
@@ -731,7 +731,7 @@ async def test_get_events_supports_record_filters(monkeypatch):
 @pytest.mark.anyio
 async def test_get_events_supports_cursor_pagination(monkeypatch):
     events = [
-        KafkaEvent(
+        Event(
             id=50,
             event_type="UPDATE",
             event_time=datetime(2024, 1, 2, 12, 0, tzinfo=timezone.utc),
@@ -743,7 +743,7 @@ async def test_get_events_supports_cursor_pagination(monkeypatch):
             event_data={"after": {"status": "paid"}},
             raw_payload="{}",
         ),
-        KafkaEvent(
+        Event(
             id=49,
             event_type="UPDATE",
             event_time=datetime(2024, 1, 2, 12, 1, tzinfo=timezone.utc),

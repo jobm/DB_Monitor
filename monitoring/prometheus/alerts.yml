@@ -46,6 +46,15 @@ groups:
           summary: "Kafka consumer lag is above the readiness threshold"
           description: "At least one DB Monitor partition has lag above 1000 for 5 minutes. Check Kafka health, connector throughput, and monitor-server capacity."
 
+      - alert: ConsumerPartitionLagHigh
+        expr: max(db_monitor_consumer_partition_lag) > 5000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Per-partition Kafka consumer lag is high"
+          description: "At least one DB Monitor partition has lag above 5000 for 5 minutes. Check partition balance, consumer capacity, and broker health for the specific partition."
+
       - alert: ConsumerCommitStalled
         expr: db_monitor_consumer_last_successful_commit_timestamp_seconds > 0 and (time() - db_monitor_consumer_last_successful_commit_timestamp_seconds) > 300
         for: 5m

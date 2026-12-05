@@ -6,7 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from db_monitor.core.config import settings
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.extensions import AsyncSessionLocal
 from db_monitor.ingestion.brokers import BrokerMessage, DeadLetterPublisher
 from db_monitor.ingestion.broadcast import _broadcast_event
@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _process_batch(
-    batch: list[tuple[KafkaEvent, str, BrokerMessage]],
+    batch: list[tuple[Event, str, BrokerMessage]],
     ack_callback: Callable[[list[BrokerMessage]], Awaitable[None]],
     dlq_publisher: DeadLetterPublisher | None,
     dlq_destination: str,

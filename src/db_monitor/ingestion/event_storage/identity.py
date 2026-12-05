@@ -5,12 +5,12 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db_monitor.core.models import KafkaEvent, MonitoredColumn
+from db_monitor.core.models import Event, MonitoredColumn
 from db_monitor.ingestion.row_identity import extract_row_identity
 
 
 async def _populate_row_identity(
-    session: AsyncSession, event_obj: KafkaEvent
+    session: AsyncSession, event_obj: Event
 ) -> None:
     """Populate row identity on an event before it is inserted."""
     primary_key_columns: list[str] = []
@@ -35,7 +35,7 @@ async def _populate_row_identity(
 
 async def _populate_row_identity_batch(
     session: AsyncSession,
-    events: list[KafkaEvent],
+    events: list[Event],
 ) -> None:
     """Populate row identity for a batch of events in one round-trip.
 

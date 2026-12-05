@@ -6,7 +6,7 @@ import json
 from typing import cast
 import logging
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.ingestion.recovery import _persist_dead_letter_event
 from db_monitor.tracing import start_span
 from db_monitor.webhooks import webhook_notifier
@@ -15,8 +15,8 @@ from db_monitor.ws_manager import ws_manager
 logger = logging.getLogger(__name__)
 
 
-def _event_to_ws_payload(event: KafkaEvent) -> dict:
-    """Serialize a KafkaEvent into a WebSocket-friendly dict."""
+def _event_to_ws_payload(event: Event) -> dict:
+    """Serialize a Event into a WebSocket-friendly dict."""
     return {
         "id": event.id,
         "event_type": event.event_type,
@@ -33,7 +33,7 @@ def _event_to_ws_payload(event: KafkaEvent) -> dict:
 
 
 async def _broadcast_event(
-    event: KafkaEvent,
+    event: Event,
     *,
     publish_backplane: bool = True,
 ) -> None:

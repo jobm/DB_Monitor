@@ -19,7 +19,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.ingestion.pg_copy import asyncpg_connection, jsonb
 
 EventKey = tuple[str | None, int | None, int | None]
@@ -75,7 +75,7 @@ RETURNING id, kafka_topic, kafka_partition, kafka_offset
 """
 
 
-def _event_record(event_obj: KafkaEvent, now: datetime) -> tuple[Any, ...]:
+def _event_record(event_obj: Event, now: datetime) -> tuple[Any, ...]:
     """Flatten one event into staging-column order."""
     return (
         event_obj.event_type,
@@ -101,7 +101,7 @@ def _event_record(event_obj: KafkaEvent, now: datetime) -> tuple[Any, ...]:
 
 async def copy_events_batch(
     session: AsyncSession,
-    events: list[KafkaEvent],
+    events: list[Event],
 ) -> dict[EventKey, int | None]:
     """COPY ``events`` into staging and insert the batch with deduplication.
 

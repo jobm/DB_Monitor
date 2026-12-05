@@ -116,6 +116,12 @@ consumer_lag = Gauge(
     ["cluster", "topic", "partition"],
 )
 
+consumer_partition_lag = Gauge(
+    "db_monitor_consumer_partition_lag",
+    "Per-partition consumer lag (broker high-water mark minus current offset)",
+    ["cluster", "topic", "partition"],
+)
+
 consumer_current_offset = Gauge(
     "db_monitor_consumer_current_offset",
     "Most recent consumed broker offset per partition",

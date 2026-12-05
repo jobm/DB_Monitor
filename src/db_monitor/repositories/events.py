@@ -8,7 +8,7 @@ from typing import Any
 
 from sqlalchemy import and_, func, or_, select
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 
 
 @dataclass(slots=True)
@@ -40,7 +40,7 @@ class EventsRepository:
         cursor_id: int | None = None,
         cursor_time: datetime | None = None,
         include_total: bool = True,
-    ) -> tuple[list[KafkaEvent], int | None]:
+    ) -> tuple[list[Event], int | None]:
         """Return paginated events for filters.
 
         Uses keyset pagination ``(capture_time DESC, id DESC)`` when
@@ -48,9 +48,9 @@ class EventsRepository:
         back to offset pagination otherwise.
         """
         async with self._session_factory() as session:
-            query = select(KafkaEvent).order_by(
-                KafkaEvent.capture_time.desc(),
-                KafkaEvent.id.desc(),
+            query = select(Event).order_by(
+                Event.capture_time.desc(),
+                Event.id.desc(),
             )
             query = self._apply_filters(query, filters)
 
@@ -58,16 +58,16 @@ class EventsRepository:
             if keyset:
                 query = query.where(
                     or_(
-                        KafkaEvent.capture_time < cursor_time,
+                        Event.capture_time < cursor_time,
                         and_(
-                            KafkaEvent.capture_time == cursor_time,
-                            KafkaEvent.id < cursor_id,
+                            Event.capture_time == cursor_time,
+                            Event.id < cursor_id,
                         ),
                     )
                 )
             elif cursor_id is not None:
                 # Backward-compat: id-only cursor
-                query = query.where(KafkaEvent.id < cursor_id)
+                query = query.where(Event.id < cursor_id)
 
             total: int | None = None
             if include_total and not keyset and cursor_id is None:
@@ -100,21 +100,21 @@ class EventsRepository:
             # Build base filtered query when a tenant filter is active
             base_filter = None
             if tenant_filter:
-                base_filter = KafkaEvent.service_name == tenant_filter
+                base_filter = Event.service_name == tenant_filter
 
             by_service_query = select(
-                KafkaEvent.service_name,
-                func.count(KafkaEvent.id),
-            ).group_by(KafkaEvent.service_name)
+                Event.service_name,
+                func.count(Event.id),
+            ).group_by(Event.service_name)
             by_type_query = select(
-                KafkaEvent.event_type,
-                func.count(KafkaEvent.id),
-            ).group_by(KafkaEvent.event_type)
+                Event.event_type,
+                func.count(Event.id),
+            ).group_by(Event.event_type)
             by_operation_query = select(
-                KafkaEvent.operation,
-                func.count(KafkaEvent.id),
-            ).group_by(KafkaEvent.operation)
-            total_query = select(func.count(KafkaEvent.id))
+                Event.operation,
+                func.count(Event.id),
+            ).group_by(Event.operation)
+            total_query = select(func.count(Event.id))
 
             if base_filter is not None:
                 by_service_query = by_service_query.where(base_filter)
@@ -147,24 +147,24 @@ class EventsRepository:
         """Apply configured list filters to a SQLAlchemy query."""
         if filters.service_name:
             query = query.where(
-                KafkaEvent.service_name == filters.service_name
+                Event.service_name == filters.service_name
             )
         if filters.source_table_id:
             query = query.where(
-                KafkaEvent.source_table_id == filters.source_table_id
+                Event.source_table_id == filters.source_table_id
             )
         if filters.row_identity is not None:
             query = query.where(
-                KafkaEvent.row_identity == filters.row_identity
+                Event.row_identity == filters.row_identity
             )
         if filters.event_type:
-            query = query.where(KafkaEvent.event_type == filters.event_type)
+            query = query.where(Event.event_type == filters.event_type)
         if filters.start_time is not None:
-            query = query.where(KafkaEvent.event_time >= filters.start_time)
+            query = query.where(Event.event_time >= filters.start_time)
         if filters.end_time is not None:
-            query = query.where(KafkaEvent.event_time <= filters.end_time)
+            query = query.where(Event.event_time <= filters.end_time)
         if filters.search_term:
             query = query.where(
-                KafkaEvent.raw_payload.ilike(f"%{filters.search_term}%")
+                Event.raw_payload.ilike(f"%{filters.search_term}%")
             )
         return query

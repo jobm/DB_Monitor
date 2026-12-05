@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import pytest
 
 from db_monitor.ingestion import schema as schema_discovery_module
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.ingestion.schema import SchemaDiscovery
 
 
@@ -208,7 +208,7 @@ async def test_process_event_uses_schema_qualified_table_name(monkeypatch):
         fake_invalidate,
     )
 
-    event = KafkaEvent(
+    event = Event(
         event_type="UPDATE",
         event_time=datetime.now(timezone.utc),
         user_id=None,

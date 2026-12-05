@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from db_monitor.core.models import KafkaEvent, MonitoredColumn, MonitoredTable
+from db_monitor.core.models import Event, MonitoredColumn, MonitoredTable
 from db_monitor.ingestion.source_metadata import extract_source_coordinates
 from db_monitor.schema.columns import extract_column_definitions
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 
 async def process_events_batch(
-    events: list[KafkaEvent],
+    events: list[Event],
     session,
 ) -> tuple[dict[int, Optional[int]], list[tuple[str, str, str]]]:
     """Discover schema for a batch of events in a single round-trip.
@@ -101,7 +101,7 @@ async def process_events_batch(
 
     # ---- Phase 3: collect column definitions per table ----
     table_columns: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
-    event_by_id: dict[int, KafkaEvent] = {id(e): e for e in events}
+    event_by_id: dict[int, Event] = {id(e): e for e in events}
 
     for event_id, table_key in event_table_keys:
         if table_key is None or table_key not in table_id_map:

@@ -7,12 +7,12 @@ from types import ModuleType
 import pytest
 
 from db_monitor.ingestion import pipeline as event_pipeline_module
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 
 
-def _make_event(event_data: dict) -> KafkaEvent:
+def _make_event(event_data: dict) -> Event:
     """Build a minimal event object for pipeline tests."""
-    return KafkaEvent(
+    return Event(
         event_type="UPDATE",
         event_time=datetime.now(timezone.utc),
         user_id=None,
@@ -32,7 +32,7 @@ def test_transform_runs_custom_processors_before_masking(
     """Derived fields from a processor should persist through masking."""
     processor_module = ModuleType("test_custom_event_processors")
 
-    def derive_summary(event: KafkaEvent) -> KafkaEvent:
+    def derive_summary(event: Event) -> Event:
         payload = event.event_data.setdefault("payload", {})
         after = payload.setdefault("after", {})
         after["summary"] = f"order-{after.get('id')}"

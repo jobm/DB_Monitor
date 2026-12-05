@@ -9,15 +9,15 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from db_monitor.core.config import _get_settings, settings
-from db_monitor.core.models import ConsumerCheckpoint, KafkaEvent
+from db_monitor.core.models import ConsumerCheckpoint, Event
 from db_monitor.ingestion.recovery.checkpoints import (
     list_consumer_checkpoints_snapshot,
     persist_consumer_checkpoints,
 )
 
 
-def _make_event(offset: int) -> KafkaEvent:
-    return KafkaEvent(
+def _make_event(offset: int) -> Event:
+    return Event(
         event_type="INSERT",
         event_time=datetime.now(timezone.utc),
         user_id=None,

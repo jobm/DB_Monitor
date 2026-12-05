@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import cast
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.metrics import (
     consumer_commit_lag,
     consumer_committed_offset,
@@ -76,7 +76,7 @@ def _refresh_runtime_lag(
 def _record_committed_offsets(
     runtime: dict[str, object],
     cluster_name: str,
-    events: list[KafkaEvent],
+    events: list[Event],
 ) -> None:
     """Update offset and commit-lag gauges from the committed batch."""
     highwater_by_partition = dict(

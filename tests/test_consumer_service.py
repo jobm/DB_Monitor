@@ -17,7 +17,7 @@ from db_monitor.consumer import consumer as consumer_mod
 from db_monitor.consumer import loop as consumer_loop
 from db_monitor.consumer import dlq as consumer_dlq
 from db_monitor.core.config import settings
-from db_monitor.core.models import DeadLetterEvent, KafkaEvent
+from db_monitor.core.models import DeadLetterEvent, Event
 from db_monitor.ingestion.quota import QuotaDecision
 
 
@@ -203,7 +203,7 @@ class FakeDeadLetterPublisher:
 
 @pytest.mark.anyio
 async def test_store_event_graph_persists_changes_once(monkeypatch):
-    event = KafkaEvent(
+    event = Event(
         event_type="c",
         event_time=datetime.now(timezone.utc),
         user_id=None,
@@ -264,7 +264,7 @@ async def test_store_event_graph_persists_changes_once(monkeypatch):
 
 @pytest.mark.anyio
 async def test_store_event_graph_skips_changes_for_duplicates(monkeypatch):
-    event = KafkaEvent(
+    event = Event(
         event_type="u",
         event_time=datetime.now(timezone.utc),
         user_id=None,
@@ -322,7 +322,7 @@ def test_checkpoint_rows_for_events_keeps_highest_offset_per_partition(
 ) -> None:
     now = datetime.now(timezone.utc)
     events = [
-        KafkaEvent(
+        Event(
             event_type="u",
             event_time=now,
             service_name="orderdb",
@@ -332,7 +332,7 @@ def test_checkpoint_rows_for_events_keeps_highest_offset_per_partition(
             raw_payload="{}",
             operation="UPDATE",
         ),
-        KafkaEvent(
+        Event(
             event_type="u",
             event_time=now,
             service_name="orderdb",
@@ -342,7 +342,7 @@ def test_checkpoint_rows_for_events_keeps_highest_offset_per_partition(
             raw_payload="{}",
             operation="UPDATE",
         ),
-        KafkaEvent(
+        Event(
             event_type="u",
             event_time=now,
             service_name="orderdb",
@@ -385,7 +385,7 @@ def test_checkpoint_rows_for_events_keeps_highest_offset_per_partition(
 def test_checkpoint_rows_for_rabbitmq_use_broker_metadata() -> None:
     now = datetime.now(timezone.utc)
     events = [
-        KafkaEvent(
+        Event(
             event_type="u",
             event_time=now,
             service_name="orderdb",
@@ -395,7 +395,7 @@ def test_checkpoint_rows_for_rabbitmq_use_broker_metadata() -> None:
             raw_payload="{}",
             operation="UPDATE",
         ),
-        KafkaEvent(
+        Event(
             event_type="u",
             event_time=now,
             service_name="orderdb",
@@ -430,7 +430,7 @@ def test_checkpoint_rows_for_rabbitmq_use_broker_metadata() -> None:
 
 @pytest.mark.anyio
 async def test_process_single_event_commits_after_dlq_persist(monkeypatch):
-    event = KafkaEvent(
+    event = Event(
         event_type="u",
         event_time=datetime.now(timezone.utc),
         user_id=None,
@@ -443,7 +443,7 @@ async def test_process_single_event_commits_after_dlq_persist(monkeypatch):
         operation="UPDATE",
     )
     consumer = FakeConsumer()
-    checkpoint_events: list[list[KafkaEvent]] = []
+    checkpoint_events: list[list[Event]] = []
     commit_recorded: list[bool] = []
 
     async def fake_store(*_args, **_kwargs):
@@ -502,7 +502,7 @@ async def test_process_single_event_commits_after_dlq_persist(monkeypatch):
 
 @pytest.mark.anyio
 async def test_process_single_event_acks_duplicates(monkeypatch):
-    event = KafkaEvent(
+    event = Event(
         event_type="u",
         event_time=datetime.now(timezone.utc),
         user_id=None,
@@ -515,7 +515,7 @@ async def test_process_single_event_acks_duplicates(monkeypatch):
         operation="UPDATE",
     )
     message = FakeBrokerMessage("orderdb.public.orders", event.raw_payload)
-    persisted: list[list[KafkaEvent]] = []
+    persisted: list[list[Event]] = []
     runtime = consumer_mod._get_consumer_runtime("duplicate-cluster")
     runtime["last_commit_at"] = None
 
@@ -694,7 +694,7 @@ async def test_handle_message_processing_error_stops_when_dlq_disabled(
 
 @pytest.mark.anyio
 async def test_broadcast_event_delivers_webhooks(monkeypatch):
-    event = KafkaEvent(
+    event = Event(
         id=77,
         event_type="UPDATE",
         event_time=datetime.now(timezone.utc),
@@ -762,7 +762,7 @@ async def test_broadcast_event_delivers_webhooks(monkeypatch):
 async def test_broadcast_event_persists_webhook_failures_to_dlq(
     monkeypatch,
 ):
-    event = KafkaEvent(
+    event = Event(
         id=88,
         event_type="UPDATE",
         event_time=datetime.now(timezone.utc),
@@ -777,7 +777,7 @@ async def test_broadcast_event_persists_webhook_failures_to_dlq(
         raw_payload='{"payload":{"after":{"id":5}}}',
         operation="UPDATE",
     )
-    persisted: list[tuple[KafkaEvent, str, str, str]] = []
+    persisted: list[tuple[Event, str, str, str]] = []
 
     async def fake_broadcast(
         message,
@@ -871,7 +871,7 @@ async def test_message_loop_flushes_partial_batch_when_topic_goes_idle(
         for offset in range(3)
     ]
     consumer = IdleConsumer(messages)
-    flushed: list[list[KafkaEvent]] = []
+    flushed: list[list[Event]] = []
 
     async def fake_process_batch(batch, ack_batch, *_args, **_kwargs):
         flushed.append([event for event, _raw, _msg in batch])
@@ -1184,7 +1184,7 @@ async def test_consumer_task_processes_rabbitmq_messages(monkeypatch):
     )
     consumer_adapter = FakeBrokerConsumerAdapter([broker_message])
     dlq_publisher = FakeDeadLetterPublisher()
-    persisted_checkpoints: list[tuple[list[KafkaEvent], str]] = []
+    persisted_checkpoints: list[tuple[list[Event], str]] = []
 
     async def fake_refresh_dead_letter_backlog_metric(*_args, **_kwargs):
         return 0
@@ -1310,7 +1310,7 @@ async def test_consumer_task_acks_filtered_events(monkeypatch):
         offset=45,
     )
     consumer_adapter = FakeBrokerConsumerAdapter([broker_message])
-    persisted_checkpoints: list[tuple[list[KafkaEvent], str]] = []
+    persisted_checkpoints: list[tuple[list[Event], str]] = []
 
     async def fake_refresh_dead_letter_backlog_metric(*_args, **_kwargs):
         return 0
@@ -1458,7 +1458,7 @@ async def test_consumer_task_acks_quota_dropped_events(monkeypatch):
         offset=46,
     )
     consumer_adapter = FakeBrokerConsumerAdapter([broker_message])
-    persisted_checkpoints: list[tuple[list[KafkaEvent], str]] = []
+    persisted_checkpoints: list[tuple[list[Event], str]] = []
 
     async def fake_refresh_dead_letter_backlog_metric(*_args, **_kwargs):
         return 0
@@ -1578,7 +1578,7 @@ async def test_consumer_task_acks_quota_dropped_events(monkeypatch):
 async def test_process_single_event_requeues_rabbitmq_message_on_dlq_failure(
     monkeypatch,
 ):
-    event = KafkaEvent(
+    event = Event(
         event_type="u",
         event_time=datetime.now(timezone.utc),
         user_id=None,
@@ -1623,7 +1623,7 @@ async def test_process_single_event_requeues_rabbitmq_message_on_dlq_failure(
 async def test_process_batch_requeues_rabbitmq_messages_on_dlq_failure(
     monkeypatch,
 ):
-    event = KafkaEvent(
+    event = Event(
         event_type="u",
         event_time=datetime.now(timezone.utc),
         user_id=None,
@@ -1673,7 +1673,7 @@ async def test_process_batch_requeues_rabbitmq_messages_on_dlq_failure(
 
 @pytest.mark.anyio
 async def test_process_batch_uses_bulk_write_path(monkeypatch):
-    event = KafkaEvent(
+    event = Event(
         event_type="u",
         event_time=datetime.now(timezone.utc),
         user_id=None,
@@ -1777,7 +1777,7 @@ async def test_process_batch_publishes_one_backplane_notification(monkeypatch):
     batch = []
     inserted_keys = set()
     for offset, event_id in ((21, 501), (22, 502)):
-        event = KafkaEvent(
+        event = Event(
             event_type="u",
             event_time=datetime.now(timezone.utc),
             user_id=None,
@@ -1870,7 +1870,7 @@ async def test_process_batch_publishes_one_backplane_notification(monkeypatch):
 
 @pytest.mark.anyio
 async def test_process_batch_falls_back_when_bulk_write_fails(monkeypatch):
-    event = KafkaEvent(
+    event = Event(
         event_type="u",
         event_time=datetime.now(timezone.utc),
         user_id=None,

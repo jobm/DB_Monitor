@@ -9,7 +9,7 @@ import logging
 from collections.abc import Callable
 from typing import Any, Optional
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.ingestion.source_metadata import (
     extract_source_coordinates,
     extract_source_record,
@@ -47,7 +47,7 @@ class SchemaDiscovery:
 
     async def process_event(
         self,
-        event: KafkaEvent,
+        event: Event,
         session=None,
     ) -> Optional[int]:
         """Process an event to discover or update schema.
@@ -63,7 +63,7 @@ class SchemaDiscovery:
 
     async def process_events_batch(
         self,
-        events: list[KafkaEvent],
+        events: list[Event],
         session,
     ) -> dict[int, Optional[int]]:
         """Discover schema for a batch of events in a single round-trip."""
@@ -79,7 +79,7 @@ class SchemaDiscovery:
         return result
 
     async def _process_event(
-        self, event: KafkaEvent, session: object  # noqa: ANN401
+        self, event: Event, session: object  # noqa: ANN401
     ) -> Optional[int]:
         """Process an event within an existing database session."""
         if not event.event_data:

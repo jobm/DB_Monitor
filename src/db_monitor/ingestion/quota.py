@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from db_monitor.core.config import settings
 from db_monitor.extensions import AsyncSessionLocal
-from db_monitor.core.models import IngestionQuotaWindow, KafkaEvent
+from db_monitor.core.models import IngestionQuotaWindow, Event
 from db_monitor.ingestion.source_metadata import extract_source_service_name
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -53,7 +53,7 @@ class IngestionQuotaLimiter:
         self.max_throttle_seconds = max_throttle_seconds
         self.session_factory = session_factory
 
-    async def apply(self, event: KafkaEvent) -> QuotaDecision:
+    async def apply(self, event: Event) -> QuotaDecision:
         """Check quotas and optionally throttle or drop one event."""
         if not self.enabled:
             return QuotaDecision(
@@ -204,7 +204,7 @@ class IngestionQuotaLimiter:
             self.max_throttle_seconds,
         )
 
-    def _source_name(self, event: KafkaEvent) -> str:
+    def _source_name(self, event: Event) -> str:
         """Return source identity for source quota checks."""
         if event.service_name:
             return event.service_name
@@ -215,7 +215,7 @@ class IngestionQuotaLimiter:
             return event.kafka_topic
         return "unknown"
 
-    def _tenant_name(self, event: KafkaEvent) -> str | None:
+    def _tenant_name(self, event: Event) -> str | None:
         """Return tenant identity when one can be inferred from payload."""
         payload = event.event_data
         if not isinstance(payload, dict):

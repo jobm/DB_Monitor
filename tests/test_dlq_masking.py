@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from db_monitor.core.models import DeadLetterEvent, KafkaEvent
+from db_monitor.core.models import DeadLetterEvent, Event
 from db_monitor.ingestion import pipeline as event_pipeline_module
 from db_monitor.ingestion.dlq import _mask_dlq_payload, send_to_dlq
 from db_monitor.ingestion.recovery.dlq import list_dead_letter_events
@@ -39,8 +39,8 @@ def _make_dead_letter_event(raw_payload: str = '{"id": 1}') -> DeadLetterEvent:
     )
 
 
-def _make_kafka_event(raw_payload: str) -> KafkaEvent:
-    return KafkaEvent(
+def _make_kafka_event(raw_payload: str) -> Event:
+    return Event(
         event_type="UPDATE",
         event_time=datetime.now(timezone.utc),
         user_id=None,

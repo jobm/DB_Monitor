@@ -29,7 +29,7 @@ class KafkaEventLegacy(Base):
     value = Column(Text, nullable=False)
 
 
-class KafkaEvent(Base):
+class Event(Base):
     """Structured event storage.
 
     Stores structured CDC fields, parsed event JSON, and indexes

@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 from db_monitor.core.models import (
     ColumnChange,
-    KafkaEvent,
+    Event,
     MonitoredColumn,
 )
 from db_monitor.ingestion.changes.copy import copy_column_changes
@@ -30,7 +30,7 @@ class ChangeProcessor:
     def __init__(self, session_factory: Callable):
         self.session_factory = session_factory
 
-    async def process_event(self, event: KafkaEvent, session=None) -> None:
+    async def process_event(self, event: Event, session=None) -> None:
         """Process an event and extract column changes."""
         if session is None:
             async with self.session_factory() as owned_session:
@@ -42,7 +42,7 @@ class ChangeProcessor:
 
     async def process_events_batch(
         self,
-        events: list[KafkaEvent],
+        events: list[Event],
         session,
     ) -> None:
         """Extract column changes for a batch of events in one round-trip.
@@ -57,7 +57,7 @@ class ChangeProcessor:
 
     async def copy_changes_batch(
         self,
-        events: list[KafkaEvent],
+        events: list[Event],
         session,
     ) -> None:
         """Extract a batch's column changes and insert them with COPY.
@@ -72,7 +72,7 @@ class ChangeProcessor:
 
     async def _collect_batch_changes(
         self,
-        events: list[KafkaEvent],
+        events: list[Event],
         session,
     ) -> list[ColumnChange]:
         """Compute the ``ColumnChange`` rows derived from a batch of events."""
@@ -80,7 +80,7 @@ class ChangeProcessor:
             return []
 
         # Collect events that are eligible for change extraction
-        eligible: list[KafkaEvent] = []
+        eligible: list[Event] = []
         table_ids: set[int] = set()
         for event in events:
             if (
@@ -154,7 +154,7 @@ class ChangeProcessor:
 
         return all_changes
 
-    async def _process_event(self, event: KafkaEvent, session) -> None:
+    async def _process_event(self, event: Event, session) -> None:
         """Process an event within an existing database session."""
         if not event.event_data or not event.source_table_id:
             return
@@ -172,7 +172,7 @@ class ChangeProcessor:
     async def _process_insert(
         self,
         session,
-        event: KafkaEvent,
+        event: Event,
         payload: dict[str, Any],
     ) -> None:
         """Process INSERT - new values in 'after' field."""
@@ -185,7 +185,7 @@ class ChangeProcessor:
     async def _process_update(
         self,
         session,
-        event: KafkaEvent,
+        event: Event,
         payload: dict[str, Any],
     ) -> None:
         """Process UPDATE - old values in 'before', new in 'after'."""
@@ -200,7 +200,7 @@ class ChangeProcessor:
     async def _process_delete(
         self,
         session,
-        event: KafkaEvent,
+        event: Event,
         payload: dict[str, Any],
     ) -> None:
         """Process DELETE - old values in 'before'."""
@@ -213,7 +213,7 @@ class ChangeProcessor:
     async def _save_changes(
         self,
         session,
-        event: KafkaEvent,
+        event: Event,
         old_data: Optional[dict[str, Any]],
         new_data: Optional[dict[str, Any]],
     ) -> None:

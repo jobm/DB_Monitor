@@ -12,7 +12,7 @@ from typing import Any
 
 from db_monitor.core.config import settings
 from db_monitor.extensions import AsyncSessionLocal
-from db_monitor.core.models import ApiAuditLog, ApiAuditLogSpill, ColumnChange, DeadLetterEvent, KafkaEvent
+from db_monitor.core.models import ApiAuditLog, ApiAuditLogSpill, ColumnChange, DeadLetterEvent, Event
 from sqlalchemy import delete, select, text
 
 logger = logging.getLogger(__name__)
@@ -73,8 +73,8 @@ def retention_policies() -> list[RetentionPolicy]:
     return [
         RetentionPolicy(
             name="events",
-            model=KafkaEvent,
-            timestamp_column=KafkaEvent.capture_time,
+            model=Event,
+            timestamp_column=Event.capture_time,
             retention_days=settings.retention.event_retention_days,
         ),
         RetentionPolicy(

@@ -43,7 +43,7 @@ async def _apply_event_partitioning(
     )
     if partitioned.fetchone() is None:
         # Drop the UNIQUE CONSTRAINT that migration 0001 created via
-        # Base.metadata.create_all (UniqueConstraint on KafkaEvent).
+        # Base.metadata.create_all (UniqueConstraint on Event).
         await connection.execute(
             text(
                 """

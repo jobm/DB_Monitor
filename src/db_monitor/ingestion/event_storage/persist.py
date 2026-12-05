@@ -10,7 +10,7 @@ from typing import Callable, Optional
 from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.extensions import AsyncSessionLocal
 from db_monitor.ingestion.changes import ChangeProcessor
 from db_monitor.ingestion.event_storage.copy import copy_events_batch
@@ -30,7 +30,7 @@ change_processor = ChangeProcessor(AsyncSessionLocal)
 
 async def _store_event_graph_with_retries(
     session_factory: Callable[[], AsyncSession],
-    event_obj: KafkaEvent,
+    event_obj: Event,
     max_retries: int = 5,
 ) -> bool:
     """Persist an event and its derived records with transaction retries."""
@@ -90,7 +90,7 @@ async def _store_event_graph_with_retries(
 
 async def _store_batch_graph_with_retries(
     session_factory: Callable[[], AsyncSession],
-    events: list[KafkaEvent],
+    events: list[Event],
     max_retries: int = 5,
 ) -> set[tuple[str | None, int | None, int | None]]:
     """Persist one batch via bulk event insert and per-event change extraction.

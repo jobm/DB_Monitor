@@ -7,16 +7,16 @@ from datetime import datetime, timezone
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 
 
 async def _insert_event_record(
-    session: AsyncSession, event_obj: KafkaEvent
+    session: AsyncSession, event_obj: Event
 ) -> bool:
     """Insert an event once, keyed by Kafka topic/partition/offset."""
     now = datetime.now(timezone.utc)
     insert_stmt = (
-        pg_insert(KafkaEvent)
+        pg_insert(Event)
         .values(
             event_type=event_obj.event_type,
             event_time=event_obj.event_time,
@@ -45,7 +45,7 @@ async def _insert_event_record(
                 "capture_time",
             ]
         )
-        .returning(KafkaEvent.id)
+        .returning(Event.id)
     )
     result = await session.execute(insert_stmt)
     inserted_id = result.scalar_one_or_none()

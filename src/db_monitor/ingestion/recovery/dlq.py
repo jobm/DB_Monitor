@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from db_monitor.core.models import DeadLetterEvent, KafkaEvent
+from db_monitor.core.models import DeadLetterEvent, Event
 from db_monitor.extensions import AsyncSessionLocal
 from db_monitor.metrics import dlq_records_pending
 from db_monitor.ingestion.recovery.broker import (
@@ -35,7 +35,7 @@ async def refresh_dead_letter_backlog_metric(
 
 
 async def _persist_dead_letter_event(
-    event: KafkaEvent,
+    event: Event,
     raw_payload: str,
     error: str,
     broker_kind: str = "kafka",

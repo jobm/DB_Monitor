@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from db_monitor.ingestion.quota import IngestionQuotaLimiter
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 
 
 # ── CI-safe timing constants for quota throttling tests ─────────────────
@@ -100,13 +100,13 @@ def quota_event(
     *,
     service_name: str = "orderdb",
     tenant_id: str | None = None,
-) -> KafkaEvent:
+) -> Event:
     """Build a minimal event for quota tests."""
     event_data: dict[str, object] = {"after": {"id": 1}}
     if tenant_id is not None:
         event_data["tenant_id"] = tenant_id
 
-    return KafkaEvent(
+    return Event(
         service_name=service_name,
         kafka_topic=f"{service_name}.public.orders",
         kafka_partition=0,

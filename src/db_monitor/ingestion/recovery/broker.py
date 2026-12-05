@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Optional
 
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 
 
 def _build_broker_location(
-    event: KafkaEvent,
+    event: Event,
     broker_kind: str,
 ) -> dict[str, object] | None:
     """Build broker-neutral recovery metadata for one consumed event."""

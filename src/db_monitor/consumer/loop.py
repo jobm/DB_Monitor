@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from typing import cast
 
 from db_monitor.core.config import settings
-from db_monitor.core.models import KafkaEvent
+from db_monitor.core.models import Event
 from db_monitor.ingestion.brokers import BrokerMessage, DeadLetterPublisher
 from db_monitor.ingestion.event_parser import parse_event_payload
 from db_monitor.ingestion.event_pipeline import event_pipeline
@@ -22,6 +23,7 @@ from db_monitor.ingestion.runtime_state import (
     _utc_now_iso,
 )
 from db_monitor.metrics import (
+    consumer_partition_lag,
     events_consumed_total,
     ingestion_quota_sleep_seconds,
     ingestion_quota_throttled_total,
@@ -41,6 +43,63 @@ AnyConsumer = object  # Union of KafkaConsumerAdapter | RabbitMQConsumerAdapter
 # burst smaller than ``batch_size`` on a quiet topic never reaches the DB.
 BATCH_FLUSH_TIMEOUT_SECONDS = 5.0
 
+# Thread pool for CPU-bound work (JSON parsing, PII masking, transformations).
+# Default workers = 4, configurable via env if needed.
+_CPU_POOL: ThreadPoolExecutor | None = None
+
+
+def _get_cpu_pool() -> ThreadPoolExecutor:
+    """Get or create the thread pool for CPU-bound event processing."""
+    global _CPU_POOL
+    if _CPU_POOL is None:
+        _CPU_POOL = ThreadPoolExecutor(max_workers=4)
+    return _CPU_POOL
+
+
+async def _process_event_cpu(
+    raw_data: str,
+    msg: BrokerMessage,
+    cluster_name: str,
+    broker_kind: str,
+) -> Event:
+    """Process a single event in the thread pool (CPU-bound work).
+
+    This offloads JSON parsing, event type extraction, user/service identification,
+    PII masking, and custom processor execution from the async event loop.
+    """
+    loop = asyncio.get_running_loop()
+    cpu_pool = _get_cpu_pool()
+
+    def _sync_process() -> Event:
+        parsed = parse_event_payload(raw_data)
+        operation = extract_operation(parsed.event_data or {})
+        service_name = _get_canonical_service_name(
+            msg.destination,
+            parsed.service_name,
+        )
+
+        event = Event(
+            event_type=parsed.event_type,
+            event_time=parsed.event_time,
+            user_id=parsed.user_id,
+            service_name=service_name,
+            kafka_topic=msg.destination,
+            kafka_partition=msg.partition,
+            kafka_offset=msg.offset,
+            event_data=parsed.event_data,
+            raw_payload=parsed.raw_payload,
+            operation=operation,
+        )
+
+        # Apply filtering and transformation (masking, custom processors)
+        if not event_pipeline.should_process(event):
+            return event  # Return as-is; filtering handled by caller
+
+        event = event_pipeline.transform(event)
+        return event
+
+    return await loop.run_in_executor(cpu_pool, _sync_process)
+
 
 async def _message_loop(
     consumer: AnyConsumer,
@@ -57,7 +116,7 @@ async def _message_loop(
     breaker: RuntimeCircuitBreaker,
 ) -> None:
     """Process messages from the consumer in a loop with batching support."""
-    batch: list[tuple[KafkaEvent, str, BrokerMessage]] = []
+    batch: list[tuple[Event, str, BrokerMessage]] = []
     batch_timeout = BATCH_FLUSH_TIMEOUT_SECONDS
     last_batch_time: float = 0.0
 
@@ -141,7 +200,7 @@ async def _message_loop(
                 await asyncio.sleep(1.0)
                 continue
 
-            current_event: KafkaEvent | None = None
+            current_event: Event | None = None
             try:
                 if msg.value is None:
                     # Debezium emits tombstones (null values) after delete events;
@@ -164,34 +223,28 @@ async def _message_loop(
                     msg.offset,
                 )
 
-                parsed = parse_event_payload(data)
-                operation = extract_operation(parsed.event_data or {})
+                # Offload CPU-bound event processing to thread pool
+                event = await _process_event_cpu(data, msg, cluster_name, broker_kind)
+                current_event = event
+
+                # Record metrics after thread pool completes
                 runtime["last_message_at"] = _utc_now_iso()
+                lag_val = msg.lag
                 _update_runtime_lag(
                     runtime,
                     cluster_name,
                     msg.destination,
                     msg.partition,
                     msg.offset,
-                    msg.lag,
+                    lag_val,
                 )
-
-                event = KafkaEvent(
-                    event_type=parsed.event_type,
-                    event_time=parsed.event_time,
-                    user_id=parsed.user_id,
-                    service_name=_get_canonical_service_name(
-                        msg.destination,
-                        parsed.service_name,
-                    ),
-                    kafka_topic=msg.destination,
-                    kafka_partition=msg.partition,
-                    kafka_offset=msg.offset,
-                    event_data=parsed.event_data,
-                    raw_payload=parsed.raw_payload,
-                    operation=operation,
-                )
-                current_event = event
+                # Emit per-partition lag metric for alerting/visibility
+                if lag_val is not None:
+                    consumer_partition_lag.labels(
+                        cluster=cluster_name,
+                        topic=msg.destination,
+                        partition=str(msg.partition),
+                    ).set(lag_val)
 
                 events_consumed_total.labels(
                     service=event.service_name or "unknown",
@@ -219,8 +272,6 @@ async def _message_loop(
                             breaker=breaker,
                         )
                         continue
-
-                    event = event_pipeline.transform(event)
 
                     if settings.ingestion.quota_enabled:
                         quota_decision = await quota_limiter.apply(event)

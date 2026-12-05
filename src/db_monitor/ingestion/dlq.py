@@ -7,7 +7,7 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from db_monitor.core.models import DeadLetterEvent, KafkaEvent
+from db_monitor.core.models import DeadLetterEvent, Event
 from db_monitor.extensions import AsyncSessionLocal
 from db_monitor.ingestion.brokers import DeadLetterPublisher
 from db_monitor.ingestion.event_parser import parse_event_payload
@@ -58,7 +58,7 @@ def _mask_dlq_payload(raw_payload: str) -> str:
 
 async def send_to_dlq(
     dlq_publisher: DeadLetterPublisher | None,
-    event: KafkaEvent,
+    event: Event,
     error: str,
     raw_message: bytes | None = None,
     dlq_destination: str = DLQ_TOPIC,
@@ -118,8 +118,8 @@ async def send_to_dlq(
     return True
 
 
-def _build_replay_event(dlq_event: DeadLetterEvent) -> KafkaEvent:
-    """Reconstruct a KafkaEvent from a persisted DLQ record."""
+def _build_replay_event(dlq_event: DeadLetterEvent) -> Event:
+    """Reconstruct a Event from a persisted DLQ record."""
     parsed = parse_event_payload(dlq_event.raw_payload or "")
     operation = extract_operation(parsed.event_data or {})
     destination, partition, offset = _legacy_event_location(
@@ -131,7 +131,7 @@ def _build_replay_event(dlq_event: DeadLetterEvent) -> KafkaEvent:
         dlq_event.kafka_partition,
         dlq_event.kafka_offset,
     )
-    return KafkaEvent(
+    return Event(
         event_type=parsed.event_type,
         event_time=parsed.event_time,
         user_id=parsed.user_id,
