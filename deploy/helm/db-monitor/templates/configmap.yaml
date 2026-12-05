@@ -66,6 +66,7 @@ data:
 
   BATCH_ENABLED: {{ .Values.consumer.batchEnabled | quote }}
   BATCH_SIZE: {{ .Values.consumer.batchSize | quote }}
+  CONSUMER_WORKERS: {{ .Values.consumer.workerCount | quote }}
   INGESTION_BULK_WRITE_ENABLED: {{ .Values.consumer.bulkWriteEnabled | quote }}
   DLQ_ENABLED: {{ .Values.consumer.dlqEnabled | quote }}
   READINESS_MAX_COMMIT_AGE_SECONDS: {{ .Values.consumer.readinessMaxCommitAgeSeconds | quote }}

@@ -51,6 +51,12 @@ class AppSettings:
     """Consumer lag threshold at which consumption is paused.
     When lag_total exceeds this, the consumer stops fetching new messages
     until lag drops below the threshold. Default: 5000."""
+    consumer_workers: int = field(
+        default_factory=lambda: int(os.getenv("CONSUMER_WORKERS", "1"))
+    )
+    """Number of consumer worker processes to spawn (Kafka partition-level).
+    Each worker consumes a disjoint subset of topic partitions. Default: 1
+    (single-process consumer, existing behavior)."""
     max_slot_wal_keep_size: str | None = field(
         default_factory=lambda: os.getenv("MAX_SLOT_WAL_KEEP_SIZE")
     )

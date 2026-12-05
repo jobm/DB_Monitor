@@ -61,6 +61,13 @@ api:
 consumer:
   # -- Number of consumer replicas (bounded by the topic partition count)
   replicaCount: 2
+  # -- Number of consumer worker processes per replica (partition sharding).
+  #   Each worker claims a disjoint subset of topic partitions
+  #   (partition % CONSUMER_WORKERS == worker_index).  Set to 1 (default)
+  #   for single-process behavior.  Increase to parallelize consumption
+  #   within a single pod without deploying additional replicas.
+  #   Must not exceed the total partition count across all topics.
+  workerCount: 1
   # -- Consumer resource requests and limits
   resources:
     limits:

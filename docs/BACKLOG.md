@@ -43,6 +43,22 @@ listed here, it is not planned; if it is listed here, it is not done.
 
 ---
 
+## P1 — Throughput & Scaling
+
+### MPC-1. Multi-process consumer (>50k ev/s)
+
+**Goal:** Enable N-way consumption parallelism within a single consumer pod by spawning N worker processes, each consuming a disjoint subset of topic partitions (`partition % worker_count == worker_index`). Target >50,000 ev/s aggregate throughput (vs ~13,890 ev/s single-process at batch 500).
+
+**Done when:** `CONSUMER_WORKERS=N` spawns N worker processes, each claiming a disjoint partition subset; no two workers consume the same partition; child processes re-init their own DB engine; graceful stop via `SIGTERM`; Helm `consumer.workerCount` deploys `CONSUMER_WORKERS`; verified at lint/typecheck/core-tests gate.
+
+**Why:** Kafka consumer groups assign one consumer per partition. A single consumer process can only consume from partitions assigned to it. Multi-process within a pod multiplies partition parallelism without deploying additional consumer replicas (ADR-007 cells). Combine with cross-pod replicas: `consumer.replicaCount` pods × `consumer.workerCount` workers = total partition parallelism.
+
+**Shipped (2026-12-05):** `src/db_monitor/consumer/multiprocess.py`, `consumer_task(worker_index=, worker_count=)` sharding, `lifespan.py` worker spawning, `reinit_engine()`, `consumer_workers` config, Helm `consumer.workerCount`, 10 tests in `tests/test_consumer_multiprocess.py`.
+
+**Remaining:** Run REL-1 throughput matrix (100/500/1,000/5,000 ev/s) with `CONSUMER_WORKERS=6` against 6 partitions to validate >50k ev/s target.
+
+---
+
 ## P0 — Release Blockers
 
 ### REL-1. Benchmark ingestion at the release matrix

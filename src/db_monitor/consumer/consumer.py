@@ -104,6 +104,8 @@ async def consumer_task(
     enable_dlq: bool = True,
     enable_batch: bool = True,
     batch_size: int = 100,
+    worker_index: int = 0,
+    worker_count: int = 1,
 ):
     """Consume messages from the configured broker with resilience features.
 
@@ -114,6 +116,12 @@ async def consumer_task(
     - Dead-letter queue
     - Circuit breaker
     - Batch processing
+    - Multi-process partition sharding (worker_index/worker_count)
+
+    When ``worker_count > 1`` and ``topic_partitions`` is provided, this
+    worker claims only the partitions where ``partition % worker_count ==
+    worker_index``. Workers in the same consumer group each own a disjoint
+    subset, so no two workers process the same partition.
     """
     runtime = _get_consumer_runtime(cluster_name)
     breaker = _get_circuit_breaker(cluster_name)
@@ -121,6 +129,33 @@ async def consumer_task(
         topics = DEFAULT_TOPICS
     if queue_names is None:
         queue_names = []
+
+    # Multi-process partition sharding: each worker claims a disjoint
+    # subset of the configured partitions via explicit assignment.
+    if worker_count > 1 and topic_partitions is not None:
+        sharded_partitions: dict[str, list[int]] = {}
+        for topic, partitions in topic_partitions.items():
+            assigned = sorted(
+                p for p in partitions if p % worker_count == worker_index
+            )
+            if assigned:
+                sharded_partitions[topic] = assigned
+        topic_partitions = sharded_partitions or None
+        if topic_partitions is None:
+            logger.warning(
+                "Worker %d/%d of cluster '%s' has no partitions assigned; "
+                "idling.",
+                worker_index,
+                worker_count,
+                cluster_name,
+            )
+            runtime["running"] = True
+            runtime["connected"] = True
+            # Keep the task alive without consuming; shutdown is handled
+            # by the lifespan manager.
+            while True:
+                await asyncio.sleep(3600)
+
     bootstrap_servers = bootstrap_servers or settings.broker.kafka_broker
     consumer_group = consumer_group or settings.broker.kafka_consumer_group
     destinations = _resolve_destinations(topics, topic_partitions, queue_names)
