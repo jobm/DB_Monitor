@@ -10,7 +10,6 @@ from db_monitor.core.models import Event
 from db_monitor.extensions import AsyncSessionLocal
 from db_monitor.ingestion.brokers import BrokerMessage, DeadLetterPublisher
 from db_monitor.ingestion.event_storage import _store_batch_graph_with_retries
-from db_monitor.ingestion.recovery import persist_consumer_checkpoints
 from db_monitor.ingestion.runtime_state import (
     _record_committed_offsets,
     _record_successful_commit,
@@ -53,6 +52,8 @@ async def _process_batch(
                     AsyncSessionLocal,
                     [event for event, _raw_data, _message in batch],
                     max_retries=5,
+                    consumer_group=consumer_group,
+                    broker_kind=broker_kind,
                 )
             except Exception as exc:
                 logger.warning(
@@ -139,11 +140,6 @@ async def _process_batch(
                 message for _event, _raw_data, message in batch
             ]
             await ack_callback(batch_messages)
-        await persist_consumer_checkpoints(
-            [event for event, _raw_data, _message in batch],
-            consumer_group=consumer_group,
-            broker_kind=broker_kind,
-        )
         _record_committed_offsets(
             runtime,
             cluster_name,

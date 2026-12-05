@@ -1724,11 +1724,6 @@ async def test_process_batch_uses_bulk_write_path(monkeypatch):
     )
     monkeypatch.setattr(
         batch_core,
-        "persist_consumer_checkpoints",
-        fake_persist_checkpoints,
-    )
-    monkeypatch.setattr(
-        batch_core,
         "kafka_commit_duration_seconds",
         FakeTimerMetric(),
     )
@@ -1819,11 +1814,6 @@ async def test_process_batch_publishes_one_backplane_notification(monkeypatch):
         fake_batch_broadcast,
     )
     monkeypatch.setattr(
-        batch_core,
-        "persist_consumer_checkpoints",
-        fake_persist_checkpoints,
-    )
-    monkeypatch.setattr(
         batch_core.ws_manager,
         "publish_event_notifications",
         fake_publish_event_notifications,
@@ -1910,11 +1900,6 @@ async def test_process_batch_falls_back_when_bulk_write_fails(monkeypatch):
         batch_processing,
         "_store_event_graph_with_retries",
         fake_store,
-    )
-    monkeypatch.setattr(
-        batch_core,
-        "persist_consumer_checkpoints",
-        fake_persist_checkpoints,
     )
     monkeypatch.setattr(
         batch_core.ws_manager,

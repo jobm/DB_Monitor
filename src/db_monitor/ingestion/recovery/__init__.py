@@ -12,6 +12,7 @@ from db_monitor.ingestion.recovery.broker import (
 )
 from db_monitor.ingestion.recovery.checkpoints import (
     _checkpoint_rows_for_events,
+    _persist_checkpoints_in_session,
     list_consumer_checkpoints_snapshot,
     persist_consumer_checkpoints,
 )

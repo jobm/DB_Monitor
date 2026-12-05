@@ -23,6 +23,7 @@ from db_monitor.ingestion.recovery.broker import (
     _serialize_broker_fields,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.sql import func
 
@@ -83,6 +84,67 @@ def _checkpoint_rows_for_events(
             }
 
     return list(checkpoints.values())
+
+
+async def _persist_checkpoints_in_session(
+    session: AsyncSession,
+    events: list[Event],
+    consumer_group: str = _config_module.settings.broker.kafka_consumer_group,
+    broker_kind: str = "kafka",
+) -> None:
+    """Persist checkpoints within an existing session/transaction.
+
+    Combines checkpoint upsert with the batch insert transaction so both
+    complete in a single DB round trip instead of a separate transaction.
+    """
+    checkpoint_rows = _checkpoint_rows_for_events(
+        events,
+        consumer_group,
+        broker_kind,
+    )
+    if not checkpoint_rows:
+        return
+
+    secret = _config_module.settings.auth.encryption_key
+    if not secret:
+        raise ValueError(
+            "ENCRYPTION_KEY must be configured to persist checkpoints. "
+            "Set ENCRYPTION_KEY or ENCRYPTION_KEY_FILE before startup."
+        )
+
+    encrypted_rows: list[dict[str, object]] = []
+    for row in checkpoint_rows:
+        position = str(row["broker_position"])
+        encrypted, integrity = _encrypt_broker_position(position, secret)
+        encrypted_rows.append(
+            {
+                **row,
+                "broker_position": position,
+                "broker_position_encrypted": encrypted,
+                "broker_position_hmac": integrity,
+            }
+        )
+
+    insert_stmt = pg_insert(ConsumerCheckpoint).values(encrypted_rows)
+    upsert_stmt = insert_stmt.on_conflict_do_update(
+        index_elements=[
+            "consumer_group",
+            "broker_kind",
+            "broker_destination",
+            "broker_substream",
+        ],
+        set_={
+            "broker_position": insert_stmt.excluded.broker_position,
+            "broker_position_encrypted": insert_stmt.excluded.broker_position_encrypted,
+            "broker_position_hmac": insert_stmt.excluded.broker_position_hmac,
+            "kafka_topic": insert_stmt.excluded.kafka_topic,
+            "kafka_partition": insert_stmt.excluded.kafka_partition,
+            "kafka_offset": insert_stmt.excluded.kafka_offset,
+            "last_event_time": insert_stmt.excluded.last_event_time,
+            "updated_at": func.now(),
+        },
+    )
+    await session.execute(upsert_stmt)
 
 
 async def persist_consumer_checkpoints(

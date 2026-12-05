@@ -19,6 +19,7 @@ from db_monitor.ingestion.event_storage.identity import (
     _populate_row_identity_batch,
 )
 from db_monitor.ingestion.event_storage.insert import _insert_event_record
+from db_monitor.ingestion.recovery import _persist_checkpoints_in_session
 from db_monitor.metrics import db_write_duration_seconds
 from db_monitor.schema import SchemaDiscovery
 
@@ -92,8 +93,13 @@ async def _store_batch_graph_with_retries(
     session_factory: Callable[[], AsyncSession],
     events: list[Event],
     max_retries: int = 5,
+    consumer_group: str = "",
+    broker_kind: str = "kafka",
 ) -> set[tuple[str | None, int | None, int | None]]:
     """Persist one batch via bulk event insert and per-event change extraction.
+
+    Checkpoints are persisted within the same transaction to avoid a
+    separate DB round trip.
 
     Returns a set of event-position keys for newly inserted rows.
     """
@@ -145,6 +151,15 @@ async def _store_batch_graph_with_retries(
                         await change_processor.copy_changes_batch(
                             inserted_events,
                             session=session,
+                        )
+
+                        # Persist checkpoints in the same transaction as the
+                        # batch insert — avoids a separate DB round trip.
+                        await _persist_checkpoints_in_session(
+                            session,
+                            inserted_events,
+                            consumer_group=consumer_group,
+                            broker_kind=broker_kind,
                         )
 
                         return inserted_keys
