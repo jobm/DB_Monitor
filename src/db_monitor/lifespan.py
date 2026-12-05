@@ -10,6 +10,7 @@ from typing import Any, cast
 
 from fastapi import FastAPI
 
+from db_monitor.consumer.config import ConsumerConfig
 from db_monitor.consumer.multiprocess import (
     build_multi_process_consumer,
     max_workers,
@@ -111,6 +112,32 @@ async def managed_lifespan(
                     worker_count = _active_worker_count(
                         topic_partitions, worker_count
                     )
+                config = ConsumerConfig(
+                    cluster_name=cluster_name,
+                    broker_kind=str(cluster["broker_kind"]),
+                    bootstrap_servers=cast(
+                        "str | list[str] | None",
+                        cluster["bootstrap_servers"],
+                    ),
+                    consumer_group=str(cluster["consumer_group"]),
+                    topics=cast("list[str]", cluster["topics"]),
+                    topic_partitions=topic_partitions,
+                    connection_url=cast(
+                        "str | None", cluster.get("connection_url")
+                    ),
+                    queue_names=cast(
+                        "list[str] | None", cluster.get("queue_names")
+                    ),
+                    prefetch_count=int(
+                        cast(int, cluster.get("prefetch_count") or 100)
+                    ),
+                    dlq_destination=str(
+                        cluster.get("dlq_destination") or "db-monitor-dlq"
+                    ),
+                    enable_dlq=dlq_enabled,
+                    enable_batch=batch_enabled,
+                    batch_size=batch_size,
+                )
                 if worker_count > 1 and topic_partitions is not None:
                     logger.info(
                         "Spawning %d consumer worker processes for cluster '%s'",
@@ -119,30 +146,23 @@ async def managed_lifespan(
                     )
                     mp_consumer = build_multi_process_consumer(
                         worker_count=worker_count,
-                        cluster_name=cluster_name,
-                        broker_kind=str(cluster["broker_kind"]),
+                        cluster_name=config.cluster_name,
+                        broker_kind=config.broker_kind,
                         bootstrap_servers=cast(
-                            "str | list[str]",
-                            cluster["bootstrap_servers"] or [],
+                            "str | list[str]", config.bootstrap_servers or []
                         ),
-                        consumer_group=str(cluster["consumer_group"]),
-                        topics=cast("list[str]", cluster["topics"]),
-                        topic_partitions=topic_partitions,
-                        connection_url=cast(
-                            "str | None", cluster.get("connection_url")
+                        consumer_group=cast(
+                            "str", config.consumer_group or ""
                         ),
-                        queue_names=cast(
-                            "list[str] | None", cluster.get("queue_names")
-                        ),
-                        prefetch_count=int(
-                            cast(int, cluster.get("prefetch_count") or 100)
-                        ),
-                        dlq_destination=str(
-                            cluster.get("dlq_destination") or "db-monitor-dlq"
-                        ),
-                        enable_dlq=dlq_enabled,
-                        enable_batch=batch_enabled,
-                        batch_size=batch_size,
+                        topics=cast("list[str]", config.topics or []),
+                        topic_partitions=config.topic_partitions,
+                        connection_url=config.connection_url,
+                        queue_names=config.queue_names,
+                        prefetch_count=config.prefetch_count,
+                        dlq_destination=config.dlq_destination,
+                        enable_dlq=config.enable_dlq,
+                        enable_batch=config.enable_batch,
+                        batch_size=config.batch_size,
                     )
                     mp_consumer.start()
 
@@ -154,33 +174,7 @@ async def managed_lifespan(
                     )
                 else:
                     task: asyncio.Task[None] = asyncio.create_task(  # type: ignore[var-annotated,arg-type]
-                        consumer_task(  # type: ignore[arg-type]
-                            cluster_name=cluster_name,
-                            broker_kind=str(cluster["broker_kind"]),
-                            bootstrap_servers=cast(
-                                "str | list[str] | None",
-                                cluster["bootstrap_servers"],
-                            ),
-                            consumer_group=str(cluster["consumer_group"]),
-                            topics=cast("list[str]", cluster["topics"]),
-                            topic_partitions=topic_partitions,
-                            connection_url=cast(
-                                "str | None", cluster.get("connection_url")
-                            ),
-                            queue_names=cast(
-                                "list[str] | None", cluster.get("queue_names")
-                            ),
-                            prefetch_count=int(
-                                cast(int, cluster.get("prefetch_count") or 100)
-                            ),
-                            dlq_destination=str(
-                                cluster.get("dlq_destination")
-                                or "db-monitor-dlq"
-                            ),
-                            enable_dlq=dlq_enabled,
-                            enable_batch=batch_enabled,
-                            batch_size=batch_size,
-                        ),
+                        consumer_task(config=config),  # type: ignore[arg-type]
                         name=f"kafka_consumer_{cluster_name}",
                     )
                     lifecycle_manager.register_task(task)

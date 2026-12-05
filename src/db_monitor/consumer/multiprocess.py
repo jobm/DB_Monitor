@@ -23,6 +23,7 @@ import sys
 from multiprocessing.context import BaseContext
 from typing import Any, Callable, cast
 
+from db_monitor.consumer.config import ConsumerConfig
 from db_monitor.core.config import settings
 from db_monitor.extensions import reinit_engine
 
@@ -45,21 +46,7 @@ def max_workers(topic_partitions: dict[str, list[int]] | None) -> int:
 
 def _worker_entry(
     *,
-    worker_index: int,
-    worker_count: int,
-    cluster_name: str,
-    broker_kind: str,
-    bootstrap_servers: str | list[str],
-    consumer_group: str,
-    topics: list[str],
-    topic_partitions: dict[str, list[int]],
-    connection_url: str | None,
-    queue_names: list[str] | None,
-    prefetch_count: int,
-    dlq_destination: str,
-    enable_dlq: bool,
-    enable_batch: bool,
-    batch_size: int,
+    config: ConsumerConfig,
     stop_event: mp.synchronize.Event,
 ) -> None:
     """Entry point executed by each spawned worker process.
@@ -75,8 +62,8 @@ def _worker_entry(
         except Exception as exc:
             logger.exception(
                 "Worker %d/%d: failed to re-init DB engine: %s",
-                worker_index,
-                worker_count,
+                config.worker_index,
+                config.worker_count,
                 exc,
             )
             return
@@ -98,26 +85,12 @@ def _worker_entry(
                 pass
 
         try:
-            await consumer_task(
-                cluster_name=cluster_name,
-                broker_kind=broker_kind,
-                bootstrap_servers=bootstrap_servers,
-                consumer_group=consumer_group,
-                topics=topics,
-                topic_partitions=topic_partitions,
-                connection_url=connection_url,
-                queue_names=queue_names,
-                prefetch_count=prefetch_count,
-                dlq_destination=dlq_destination,
-                enable_dlq=enable_dlq,
-                enable_batch=enable_batch,
-                batch_size=batch_size,
-                worker_index=worker_index,
-                worker_count=worker_count,
-            )
+            await consumer_task(config=config)
         except asyncio.CancelledError:
             logger.info(
-                "Worker %d/%d: consumer task cancelled", worker_index, worker_count
+                "Worker %d/%d: consumer task cancelled",
+                config.worker_index,
+                config.worker_count,
             )
         finally:
             for sig in (signal.SIGINT, signal.SIGTERM):
@@ -155,20 +128,24 @@ class MultiProcessConsumer:
         enable_batch: bool = True,
         batch_size: int = 100,
     ) -> None:
-        self.worker_count = max(1, worker_count)
+        self.config = ConsumerConfig(
+            cluster_name=cluster_name,
+            broker_kind=broker_kind,
+            bootstrap_servers=bootstrap_servers,
+            consumer_group=consumer_group,
+            topics=topics,
+            topic_partitions=topic_partitions,
+            connection_url=connection_url,
+            queue_names=queue_names,
+            prefetch_count=prefetch_count,
+            dlq_destination=dlq_destination,
+            enable_dlq=enable_dlq,
+            enable_batch=enable_batch,
+            batch_size=batch_size,
+            worker_count=max(1, worker_count),
+        )
+        self.worker_count = self.config.worker_count
         self.cluster_name = cluster_name
-        self.broker_kind = broker_kind
-        self.bootstrap_servers = bootstrap_servers
-        self.consumer_group = consumer_group
-        self.topics = topics
-        self.topic_partitions = topic_partitions or {}
-        self.connection_url = connection_url
-        self.queue_names = queue_names or []
-        self.prefetch_count = prefetch_count
-        self.dlq_destination = dlq_destination
-        self.enable_dlq = enable_dlq
-        self.enable_batch = enable_batch
-        self.batch_size = batch_size
 
         self._processes: list[mp.process.BaseProcess] = []
         self._stop_events: list[mp.synchronize.Event] = []
@@ -192,24 +169,27 @@ class MultiProcessConsumer:
 
         for worker_index in range(self.worker_count):
             stop_event = self._ctx.Event()
+            worker_config = ConsumerConfig(
+                cluster_name=self.config.cluster_name,
+                broker_kind=self.config.broker_kind,
+                bootstrap_servers=self.config.bootstrap_servers,
+                consumer_group=self.config.consumer_group,
+                topics=self.config.topics,
+                topic_partitions=self.config.topic_partitions,
+                connection_url=self.config.connection_url,
+                queue_names=self.config.queue_names,
+                prefetch_count=self.config.prefetch_count,
+                dlq_destination=self.config.dlq_destination,
+                enable_dlq=self.config.enable_dlq,
+                enable_batch=self.config.enable_batch,
+                batch_size=self.config.batch_size,
+                worker_index=worker_index,
+                worker_count=self.worker_count,
+            )
             process = cast(Any, self._ctx).Process(
                 target=_worker_entry,
                 kwargs={
-                    "worker_index": worker_index,
-                    "worker_count": self.worker_count,
-                    "cluster_name": self.cluster_name,
-                    "broker_kind": self.broker_kind,
-                    "bootstrap_servers": self.bootstrap_servers,
-                    "consumer_group": self.consumer_group,
-                    "topics": self.topics,
-                    "topic_partitions": self.topic_partitions,
-                    "connection_url": self.connection_url,
-                    "queue_names": self.queue_names,
-                    "prefetch_count": self.prefetch_count,
-                    "dlq_destination": self.dlq_destination,
-                    "enable_dlq": self.enable_dlq,
-                    "enable_batch": self.enable_batch,
-                    "batch_size": self.batch_size,
+                    "config": worker_config,
                     "stop_event": stop_event,
                 },
                 name=f"db-monitor-consumer-{self.cluster_name}-w{worker_index}",

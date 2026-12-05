@@ -7,6 +7,7 @@ import logging
 import time
 
 from db_monitor.core.config import settings
+from db_monitor.consumer.config import ConsumerConfig
 from db_monitor.ingestion.brokers import (
     DeadLetterPublisher,
     build_dead_letter_publisher,
@@ -91,6 +92,8 @@ async def _refresh_consumer_lag(
 
 
 async def consumer_task(
+    config: ConsumerConfig | None = None,
+    *,
     cluster_name: str = "default",
     broker_kind: str = "kafka",
     bootstrap_servers: str | list[str] | None = None,
@@ -122,32 +125,55 @@ async def consumer_task(
     worker claims only the partitions where ``partition % worker_count ==
     worker_index``. Workers in the same consumer group each own a disjoint
     subset, so no two workers process the same partition.
+
+    Pass a ``ConsumerConfig`` as the first positional argument to use the
+    config-object form; keyword arguments are still supported for
+    backwards compatibility during the migration window.
     """
-    runtime = _get_consumer_runtime(cluster_name)
-    breaker = _get_circuit_breaker(cluster_name)
-    if topics is None:
-        topics = DEFAULT_TOPICS
-    if queue_names is None:
-        queue_names = []
+    if config is None:
+        config = ConsumerConfig(
+            cluster_name=cluster_name,
+            broker_kind=broker_kind,
+            bootstrap_servers=bootstrap_servers,
+            consumer_group=consumer_group,
+            topics=topics,
+            topic_partitions=topic_partitions,
+            connection_url=connection_url,
+            queue_names=queue_names,
+            prefetch_count=prefetch_count,
+            dlq_destination=dlq_destination,
+            enable_dlq=enable_dlq,
+            enable_batch=enable_batch,
+            batch_size=batch_size,
+            worker_index=worker_index,
+            worker_count=worker_count,
+        )
+
+    runtime = _get_consumer_runtime(config.cluster_name)
+    breaker = _get_circuit_breaker(config.cluster_name)
+    if config.topics is None:
+        config.topics = DEFAULT_TOPICS
+    if config.queue_names is None:
+        config.queue_names = []
 
     # Multi-process partition sharding: each worker claims a disjoint
     # subset of the configured partitions via explicit assignment.
-    if worker_count > 1 and topic_partitions is not None:
+    if config.worker_count > 1 and config.topic_partitions is not None:
         sharded_partitions: dict[str, list[int]] = {}
-        for topic, partitions in topic_partitions.items():
+        for topic, partitions in config.topic_partitions.items():
             assigned = sorted(
-                p for p in partitions if p % worker_count == worker_index
+                p for p in partitions if p % config.worker_count == config.worker_index
             )
             if assigned:
                 sharded_partitions[topic] = assigned
-        topic_partitions = sharded_partitions or None
-        if topic_partitions is None:
+        config.topic_partitions = sharded_partitions or None
+        if config.topic_partitions is None:
             logger.warning(
                 "Worker %d/%d of cluster '%s' has no partitions assigned; "
                 "idling.",
-                worker_index,
-                worker_count,
-                cluster_name,
+                config.worker_index,
+                config.worker_count,
+                config.cluster_name,
             )
             runtime["running"] = True
             runtime["connected"] = True
@@ -156,18 +182,27 @@ async def consumer_task(
             while True:
                 await asyncio.sleep(3600)
 
-    bootstrap_servers = bootstrap_servers or settings.broker.kafka_broker
-    consumer_group = consumer_group or settings.broker.kafka_consumer_group
-    destinations = _resolve_destinations(topics, topic_partitions, queue_names)
+    config.bootstrap_servers = (
+        config.bootstrap_servers or settings.broker.kafka_broker
+    )
+    config.consumer_group = (
+        config.consumer_group or settings.broker.kafka_consumer_group
+    )
+    destinations = _resolve_destinations(
+        config.topics, config.topic_partitions, config.queue_names
+    )
 
-    _init_runtime_state(runtime, cluster_name, broker_kind, destinations)
+    _init_runtime_state(
+        runtime, config.cluster_name, config.broker_kind, destinations
+    )
 
     try:
         await refresh_dead_letter_backlog_metric()
     except Exception as exc:
         logger.warning(
-            "Failed to refresh dead-letter backlog metric on startup for cluster %s: %s",
-            cluster_name,
+            "Failed to refresh dead-letter backlog metric on startup for "
+            "cluster %s: %s",
+            config.cluster_name,
             exc,
         )
 
@@ -178,42 +213,42 @@ async def consumer_task(
         connected_at: float | None = None
         try:
             consumer = await _connect_consumer(
-                cluster_name,
-                broker_kind,
-                bootstrap_servers=bootstrap_servers,
-                consumer_group=consumer_group,
-                topics=topics,
-                topic_partitions=topic_partitions,
-                connection_url=connection_url,
-                queue_names=queue_names,
-                prefetch_count=prefetch_count,
+                config.cluster_name,
+                config.broker_kind,
+                bootstrap_servers=config.bootstrap_servers,
+                consumer_group=config.consumer_group,
+                topics=config.topics,
+                topic_partitions=config.topic_partitions,
+                connection_url=config.connection_url,
+                queue_names=config.queue_names,
+                prefetch_count=config.prefetch_count,
                 runtime=runtime,
             )
             connected_at = time.monotonic()
-            if enable_dlq:
+            if config.enable_dlq:
                 dlq_publisher = build_dead_letter_publisher(
-                    broker_kind=broker_kind,
-                    bootstrap_servers=bootstrap_servers,
-                    connection_url=connection_url,
-                    dlq_destination=dlq_destination,
+                    broker_kind=config.broker_kind,
+                    bootstrap_servers=config.bootstrap_servers,
+                    connection_url=config.connection_url,
+                    dlq_destination=config.dlq_destination,
                 )
                 await _start_dlq_publisher(dlq_publisher)
 
             lag_task = asyncio.create_task(
-                _refresh_consumer_lag(consumer, runtime, cluster_name),
-                name=f"consumer-lag-refresh-{cluster_name}",
+                _refresh_consumer_lag(consumer, runtime, config.cluster_name),
+                name=f"consumer-lag-refresh-{config.cluster_name}",
             )
             try:
                 await _message_loop(
                     consumer,  # type: ignore[arg-type]
-                    cluster_name=cluster_name,
-                    broker_kind=broker_kind,
-                    consumer_group=consumer_group,
+                    cluster_name=config.cluster_name,
+                    broker_kind=config.broker_kind,
+                    consumer_group=config.consumer_group,
                     dlq_publisher=dlq_publisher,
-                    dlq_destination=dlq_destination,
-                    enable_dlq=enable_dlq,
-                    enable_batch=enable_batch,
-                    batch_size=batch_size,
+                    dlq_destination=config.dlq_destination,
+                    enable_dlq=config.enable_dlq,
+                    enable_batch=config.enable_batch,
+                    batch_size=config.batch_size,
                     runtime=runtime,
                     breaker=breaker,
                 )
@@ -239,7 +274,7 @@ async def consumer_task(
             runtime["last_error"] = str(exc)
             logger.error(
                 "Consumer cluster '%s' has a fatal configuration error: %s",
-                cluster_name,
+                config.cluster_name,
                 exc,
             )
             raise
@@ -261,7 +296,7 @@ async def consumer_task(
             logger.exception(
                 "Consumer cluster '%s' failed; reconnecting in %.1fs "
                 "(attempt %d)",
-                cluster_name,
+                config.cluster_name,
                 delay,
                 reconnect_attempt,
             )
@@ -279,7 +314,7 @@ async def consumer_task(
                 except Exception:
                     logger.warning(
                         "Failed to stop consumer '%s' cleanly",
-                        cluster_name,
+                        config.cluster_name,
                         exc_info=True,
                     )
             if dlq_publisher is not None:
@@ -288,6 +323,6 @@ async def consumer_task(
                 except Exception:
                     logger.warning(
                         "Failed to stop DLQ publisher for cluster '%s'",
-                        cluster_name,
+                        config.cluster_name,
                         exc_info=True,
                     )

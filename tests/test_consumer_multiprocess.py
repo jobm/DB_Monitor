@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from db_monitor.consumer.config import ConsumerConfig
 from db_monitor.consumer.multiprocess import (
     MultiProcessConsumer,
     build_multi_process_consumer,
@@ -14,10 +15,8 @@ from db_monitor.consumer.multiprocess import (
 )
 
 
-def test_build_multi_process_consumer_defaults() -> None:
-    """Factory builds a consumer with sensible defaults."""
-    consumer = build_multi_process_consumer(
-        worker_count=2,
+def _base_config() -> ConsumerConfig:
+    return ConsumerConfig(
         cluster_name="test-cluster",
         broker_kind="kafka",
         bootstrap_servers="kafka:9092",
@@ -25,40 +24,77 @@ def test_build_multi_process_consumer_defaults() -> None:
         topics=["orders"],
         topic_partitions={"orders": [0, 1, 2]},
     )
-    assert consumer.worker_count == 2
-    assert consumer.cluster_name == "test-cluster"
-    assert consumer.broker_kind == "kafka"
-    assert consumer.topics == ["orders"]
-    assert consumer.topic_partitions == {"orders": [0, 1, 2]}
-    assert consumer.enable_dlq is True
-    assert consumer.enable_batch is True
-    assert consumer.batch_size == 100
+
+
+def test_build_multi_process_consumer_defaults() -> None:
+    """Factory builds a consumer with sensible defaults."""
+    cfg = _base_config()
+    consumer = build_multi_process_consumer(
+        worker_count=2,
+        cluster_name=cfg.cluster_name,
+        broker_kind=cfg.broker_kind,
+        bootstrap_servers=cfg.bootstrap_servers,
+        consumer_group=cfg.consumer_group,
+        topics=cfg.topics,
+        topic_partitions=cfg.topic_partitions,
+        connection_url=cfg.connection_url,
+        queue_names=cfg.queue_names,
+        prefetch_count=cfg.prefetch_count,
+        dlq_destination=cfg.dlq_destination,
+        enable_dlq=cfg.enable_dlq,
+        enable_batch=cfg.enable_batch,
+        batch_size=cfg.batch_size,
+    )
+    assert consumer.config.worker_count == 2
+    assert consumer.config.cluster_name == "test-cluster"
+    assert consumer.config.broker_kind == "kafka"
+    assert consumer.config.topics == ["orders"]
+    assert consumer.config.topic_partitions == {"orders": [0, 1, 2]}
+    assert consumer.config.enable_dlq is True
+    assert consumer.config.enable_batch is True
+    assert consumer.config.batch_size == 100
 
 
 def test_build_multi_process_consumer_single_worker() -> None:
     """worker_count=1 still builds a valid consumer (single-process mode)."""
+    cfg = _base_config()
     consumer = build_multi_process_consumer(
         worker_count=1,
-        cluster_name="test-cluster",
-        broker_kind="kafka",
-        bootstrap_servers="kafka:9092",
-        consumer_group="test-group",
-        topics=["orders"],
-        topic_partitions={"orders": [0, 1]},
+        cluster_name=cfg.cluster_name,
+        broker_kind=cfg.broker_kind,
+        bootstrap_servers=cfg.bootstrap_servers,
+        consumer_group=cfg.consumer_group,
+        topics=cfg.topics,
+        topic_partitions=cfg.topic_partitions,
+        connection_url=cfg.connection_url,
+        queue_names=cfg.queue_names,
+        prefetch_count=cfg.prefetch_count,
+        dlq_destination=cfg.dlq_destination,
+        enable_dlq=cfg.enable_dlq,
+        enable_batch=cfg.enable_batch,
+        batch_size=cfg.batch_size,
     )
     assert consumer.worker_count == 1
 
 
 def test_multi_process_consumer_start_stop_no_workers() -> None:
     """start()/stop() are no-ops when worker_count == 1."""
+    cfg = _base_config()
     consumer = MultiProcessConsumer(
         worker_count=1,
-        cluster_name="test-cluster",
-        broker_kind="kafka",
-        bootstrap_servers="kafka:9092",
-        consumer_group="test-group",
-        topics=["orders"],
-        topic_partitions={"orders": [0]},
+        cluster_name=cfg.cluster_name,
+        broker_kind=cfg.broker_kind,
+        bootstrap_servers=cfg.bootstrap_servers,
+        consumer_group=cfg.consumer_group,
+        topics=cfg.topics,
+        topic_partitions=cfg.topic_partitions,
+        connection_url=cfg.connection_url,
+        queue_names=cfg.queue_names,
+        prefetch_count=cfg.prefetch_count,
+        dlq_destination=cfg.dlq_destination,
+        enable_dlq=cfg.enable_dlq,
+        enable_batch=cfg.enable_batch,
+        batch_size=cfg.batch_size,
     )
     consumer.start()
     assert consumer.is_running is False
@@ -68,35 +104,37 @@ def test_multi_process_consumer_start_stop_no_workers() -> None:
 
 def test_multi_process_consumer_worker_count_clamped_positive() -> None:
     """worker_count of 0 or negative is clamped to 1."""
+    cfg = _base_config()
     consumer = MultiProcessConsumer(
         worker_count=0,
-        cluster_name="test-cluster",
-        broker_kind="kafka",
-        bootstrap_servers="kafka:9092",
-        consumer_group="test-group",
-        topics=["orders"],
-        topic_partitions={"orders": [0]},
+        cluster_name=cfg.cluster_name,
+        broker_kind=cfg.broker_kind,
+        bootstrap_servers=cfg.bootstrap_servers,
+        consumer_group=cfg.consumer_group,
+        topics=cfg.topics,
+        topic_partitions=cfg.topic_partitions,
+        connection_url=cfg.connection_url,
+        queue_names=cfg.queue_names,
+        prefetch_count=cfg.prefetch_count,
+        dlq_destination=cfg.dlq_destination,
+        enable_dlq=cfg.enable_dlq,
+        enable_batch=cfg.enable_batch,
+        batch_size=cfg.batch_size,
     )
     assert consumer.worker_count == 1
 
 
 def test_worker_entry_requires_stop_event() -> None:
-    """_worker_entry accepts a stop_event kwarg (signature check)."""
-    # Just verify the function can be called with the expected kwargs by
-    # mocking consumer_task and reinit_engine. We don't run it to
-    # completion (it would block on asyncio.run).
+    """_worker_entry accepts config and stop_event kwargs (signature check)."""
     with patch("db_monitor.extensions.reinit_engine"), patch(
         "db_monitor.consumer.consumer_task"
     ) as mock_task:
         mock_task.return_value = None
-        # _worker_entry calls asyncio.run which blocks; instead just
-        # verify the function signature accepts stop_event.
         import inspect
 
         sig = inspect.signature(_worker_entry)
+        assert "config" in sig.parameters
         assert "stop_event" in sig.parameters
-        assert "worker_index" in sig.parameters
-        assert "worker_count" in sig.parameters
 
 
 def test_max_workers_capped_by_partitions() -> None:
@@ -186,14 +224,16 @@ def test_consumer_worker_idle_forever_when_no_partitions(
 
     async def run() -> None:
         await consumer_module.consumer_task(
-            cluster_name="test",
-            broker_kind="kafka",
-            bootstrap_servers=["kafka:9092"],
-            consumer_group="g",
-            topics=["t"],
-            topic_partitions={"t": [0]},
-            worker_index=5,
-            worker_count=10,  # worker 5 gets no partitions
+            ConsumerConfig(
+                cluster_name="test",
+                broker_kind="kafka",
+                bootstrap_servers=["kafka:9092"],
+                consumer_group="g",
+                topics=["t"],
+                topic_partitions={"t": [0]},
+                worker_index=5,
+                worker_count=10,  # worker 5 gets no partitions
+            )
         )
 
     with pytest.raises(asyncio.CancelledError):

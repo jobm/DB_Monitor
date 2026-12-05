@@ -9,6 +9,7 @@ from fastapi import Response
 from starlette.requests import Request
 
 from db_monitor import main
+from db_monitor.consumer.config import ConsumerConfig
 from db_monitor.lifespan import managed_lifespan
 
 
@@ -202,12 +203,12 @@ async def test_lifespan_manager_starts_one_consumer_per_cluster(
     async def fake_start_schema_cache_listener():
         return None
 
-    async def fake_consumer_task(**kwargs):
+    async def fake_consumer_task(config: ConsumerConfig) -> None:
         started_clusters.append(
             (
-                kwargs["cluster_name"],
-                kwargs["broker_kind"],
-                list(kwargs["topics"]),
+                config.cluster_name,
+                config.broker_kind,
+                list(config.topics or []),
             )
         )
 
@@ -319,8 +320,8 @@ async def test_lifespan_manager_passes_topic_partitions_to_consumer(
     async def fake_start_schema_cache_listener():
         return None
 
-    async def fake_consumer_task(**kwargs):
-        captured_assignments.append(kwargs.get("topic_partitions"))
+    async def fake_consumer_task(config: ConsumerConfig) -> None:
+        captured_assignments.append(config.topic_partitions)
 
     async def fake_start_backplane_listener():
         return None
@@ -414,8 +415,8 @@ async def test_lifespan_manager_passes_rabbitmq_cluster_args(
     async def fake_start_schema_cache_listener():
         return None
 
-    async def fake_consumer_task(**kwargs):
-        captured.append(kwargs)
+    async def fake_consumer_task(config: ConsumerConfig) -> None:
+        captured.append(config.__dict__)
 
     async def fake_start_backplane_listener():
         return None
@@ -497,6 +498,8 @@ async def test_lifespan_manager_passes_rabbitmq_cluster_args(
             "enable_dlq": main.settings.broker.dlq_enabled,
             "enable_batch": main.settings.broker.batch_enabled,
             "batch_size": main.settings.broker.batch_size,
+            "worker_index": 0,
+            "worker_count": 1,
         }
     ]
 
@@ -526,7 +529,7 @@ async def test_lifespan_manager_starts_retention_task_when_enabled(
     async def fake_start_schema_cache_listener():
         return None
 
-    async def fake_consumer_task(**_kwargs):
+    async def fake_consumer_task(config: ConsumerConfig) -> None:
         return None
 
     async def fake_start_backplane_listener():
@@ -623,8 +626,8 @@ def _role_dependencies(calls: dict[str, list[str]]):
         calls["ws"].append("started")
         return None
 
-    async def fake_consumer_task(**kwargs) -> None:
-        calls["consumer"].append(kwargs["cluster_name"])
+    async def fake_consumer_task(config: ConsumerConfig) -> None:
+        calls["consumer"].append(config.cluster_name)
 
     async def fake_retention() -> None:
         calls["retention"].append("started")
