@@ -181,6 +181,69 @@ class WebSocketManager:
                     if isinstance(item, dict):
                         WebSocketManager._mask_dict(item, mask_fields)
 
+    async def broadcast_batch(
+        self,
+        events: Sequence[Event],
+        *,
+        publish_backplane: bool = True,
+    ) -> None:
+        """Broadcast a batch of events to all local WebSocket clients.
+
+        Serializes and masks the payload once per event, then sends to
+        all matching connections. This replaces per-event ``broadcast()``
+        calls which caused one WebSocket send per event inside every batch.
+        """
+        if not self._connections:
+            return
+
+        # Build all payloads up front; masking happens per event.
+        payloads = []
+        for event in events:
+            payload = {
+                "type": "new_event",
+                "event": {
+                    "id": event.id,
+                    "event_type": event.event_type,
+                    "event_time": (
+                        event.event_time.isoformat()
+                        if event.event_time
+                        else None
+                    ),
+                    "user_id": event.user_id,
+                    "service_name": event.service_name,
+                    "operation": event.operation,
+                    "source_table_id": event.source_table_id,
+                    "row_identity": event.row_identity,
+                    "event_data": event.event_data,
+                },
+            }
+            payloads.append((event, payload))
+
+        # Send to each matching connection once per event payload.
+        async with self._lock:
+            connections = list(self._connections.items())
+
+        dead = []
+        for client_id, (ws, client_tenant_id) in connections:
+            try:
+                for event, payload in payloads:
+                    if (
+                        client_tenant_id is not None
+                        and client_tenant_id != event.service_name
+                    ):
+                        continue
+                    masked = self._mask_ws_payload(payload)
+                    await ws.send_text(json.dumps(masked))
+            except Exception:
+                dead.append(client_id)
+        for client_id in dead:
+            await self.disconnect(client_id)
+
+        if publish_backplane and self._backplane_enabled and self._backplane is not None:
+            event_ids = [e.id for e in events if e.id is not None]
+            if event_ids:
+                await self.publish_event_notifications(event_ids)
+
     async def publish_event_notifications(
         self,
         event_ids: Sequence[int],

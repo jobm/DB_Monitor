@@ -9,7 +9,6 @@ from db_monitor.core.config import settings
 from db_monitor.core.models import Event
 from db_monitor.extensions import AsyncSessionLocal
 from db_monitor.ingestion.brokers import BrokerMessage, DeadLetterPublisher
-from db_monitor.ingestion.broadcast import _broadcast_event
 from db_monitor.ingestion.event_storage import _store_batch_graph_with_retries
 from db_monitor.ingestion.recovery import persist_consumer_checkpoints
 from db_monitor.ingestion.runtime_state import (
@@ -75,7 +74,7 @@ async def _process_batch(
                     await _requeue_broker_messages(batch_messages)
                     return False
             else:
-                published_event_ids: list[int] = []
+                inserted_events: list[Event] = []
                 for event, _raw_data, _message in batch:
                     event_key = (
                         event.kafka_topic,
@@ -97,18 +96,25 @@ async def _process_batch(
                         ).inc()
                         continue
 
-                    await _broadcast_event(
-                        event,
-                        publish_backplane=False,
-                    )
                     if event.id is not None:
-                        published_event_ids.append(event.id)
+                        inserted_events.append(event)
                     events_processed_total.labels(
                         service=event.service_name or "unknown",
                         operation=event.operation or "unknown",
                     ).inc()
 
+                # Batch WebSocket broadcast: one send per event per connection
+                # instead of one broadcast() call per event.
+                if inserted_events:
+                    await ws_manager.broadcast_batch(
+                        inserted_events,
+                        publish_backplane=False,
+                    )
+
                 # One backplane round trip per batch instead of one per event.
+                published_event_ids: list[int] = [
+                    e.id for e in inserted_events if e.id is not None
+                ]
                 await ws_manager.publish_event_notifications(
                     published_event_ids
                 )

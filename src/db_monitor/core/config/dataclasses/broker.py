@@ -32,9 +32,9 @@ class BrokerSettings:
     )
     """Enable batch event processing. Default: true."""
     batch_size: int = field(
-        default_factory=lambda: int(os.getenv("BATCH_SIZE", "100"))
+        default_factory=lambda: int(os.getenv("BATCH_SIZE", "500"))
     )
-    """Max events per batch. Default: 100."""
+    """Max events per batch. Default: 500."""
 
     # --- Kafka ---
     kafka_broker: str = field(

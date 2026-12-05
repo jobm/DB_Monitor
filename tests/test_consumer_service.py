@@ -1240,19 +1240,6 @@ async def test_consumer_task_processes_rabbitmq_messages(monkeypatch):
         fake_build_dead_letter_publisher,
     )
 
-    async def fake_broadcast_event(_event, **_kwargs):
-        return None
-
-    monkeypatch.setattr(
-        batch_processing,
-        "_broadcast_event",
-        fake_broadcast_event,
-    )
-    monkeypatch.setattr(
-        batch_core,
-        "_broadcast_event",
-        fake_broadcast_event,
-    )
     monkeypatch.setattr(
         "db_monitor.consumer.loop.events_consumed_total",
         FakeTimerMetric(),
@@ -1742,11 +1729,6 @@ async def test_process_batch_uses_bulk_write_path(monkeypatch):
     )
     monkeypatch.setattr(
         batch_core,
-        "_broadcast_event",
-        fake_broadcast,
-    )
-    monkeypatch.setattr(
-        batch_core,
         "kafka_commit_duration_seconds",
         FakeTimerMetric(),
     )
@@ -1802,13 +1784,14 @@ async def test_process_batch_publishes_one_backplane_notification(monkeypatch):
         )
 
     backplane_events: list[list[int]] = []
-    broadcast_flags: list[bool] = []
+    batch_broadcast_calls: int = 0
 
     async def fake_store_batch(*_args, **_kwargs):
         return inserted_keys
 
-    async def fake_broadcast(_event, **_kwargs):
-        broadcast_flags.append(_kwargs.get("publish_backplane", True))
+    async def fake_batch_broadcast(events, **_kwargs):
+        nonlocal batch_broadcast_calls
+        batch_broadcast_calls += 1
 
     async def fake_publish_event_notifications(event_ids):
         backplane_events.append(list(event_ids))
@@ -1830,7 +1813,11 @@ async def test_process_batch_publishes_one_backplane_notification(monkeypatch):
         "_store_batch_graph_with_retries",
         fake_store_batch,
     )
-    monkeypatch.setattr(batch_core, "_broadcast_event", fake_broadcast)
+    monkeypatch.setattr(
+        batch_core.ws_manager,
+        "broadcast_batch",
+        fake_batch_broadcast,
+    )
     monkeypatch.setattr(
         batch_core,
         "persist_consumer_checkpoints",
@@ -1864,7 +1851,7 @@ async def test_process_batch_publishes_one_backplane_notification(monkeypatch):
     )
 
     assert processed is True
-    assert broadcast_flags == [False, False]
+    assert batch_broadcast_calls == 1
     assert backplane_events == [[501, 502]]
 
 
@@ -1909,9 +1896,6 @@ async def test_process_batch_falls_back_when_bulk_write_fails(monkeypatch):
         del broker_kind
         del session_factory
 
-    async def fake_broadcast(_event, **_kwargs):
-        return None
-
     monkeypatch.setattr(
         settings.ingestion,
         "bulk_write_enabled",
@@ -1933,9 +1917,9 @@ async def test_process_batch_falls_back_when_bulk_write_fails(monkeypatch):
         fake_persist_checkpoints,
     )
     monkeypatch.setattr(
-        batch_processing,
-        "_broadcast_event",
-        fake_broadcast,
+        batch_core.ws_manager,
+        "broadcast_batch",
+        lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(
         batch_core,
