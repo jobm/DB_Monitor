@@ -32,7 +32,7 @@ def make_event(seq: int) -> dict:
     table = TABLES[seq % len(TABLES)]
     cols = COLUMNS[table]
     after = {col: f"val_{col}_{seq}" for col in cols}
-    before = {col: f"old_{col}_{seq}"} if seq % 3 == 0 else {}
+    before = {col: f"old_{col}_{seq}" for col in cols} if seq % 3 == 0 else {}
     return {
         "event_type": "cdc",
         "event_time": datetime.now(timezone.utc).isoformat(),

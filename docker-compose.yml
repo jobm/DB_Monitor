@@ -137,7 +137,7 @@ services:
       ENCRYPTION_KEY: local-dev-encryption-key-32-chars-long!!
       CONSUMER_WORKERS: 6
       BATCH_SIZE: 500
-      KAFKA_CLUSTERS: '[{"name":"default","bootstrap_servers":["kafka:9092"],"topics":["scale-test-topic-6"],"topic_partitions":{"scale-test-topic-6":[0,1,2,3,4,5]},"consumer_group":"scale-test-group"}]'
+      KAFKA_CLUSTERS: '[{"name":"default","bootstrap_servers":["kafka.dns.podman:9092"],"topics":["scale-test-topic-6"],"topic_partitions":{"scale-test-topic-6":[0,1,2,3,4,5]},"consumer_group":"scale-test-group"}]'
     depends_on:
       - kafka
       - postgres-monitor
