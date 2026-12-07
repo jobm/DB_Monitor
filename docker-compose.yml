@@ -14,7 +14,7 @@ services:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka.dns.podman:9092,PLAINTEXT_HOST://localhost:9093
       KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
     ports:
@@ -130,7 +130,7 @@ services:
       APP_SHUTDOWN_TIMEOUT_SECONDS: ${APP_SHUTDOWN_TIMEOUT_SECONDS:-45}
       ALLOW_BOOTSTRAP: ${ALLOW_BOOTSTRAP:-false}
       POSTGRES_URL_FILE: /run/secrets/monitor_postgres_url
-      KAFKA_BROKER: kafka:9092
+      KAFKA_BROKER: kafka.dns.podman:9092
       JWT_SECRET_FILE: /run/secrets/monitor_jwt_secret
       JWT_SECRET_NEXT_FILE: /run/secrets/monitor_jwt_secret_next
       BOOTSTRAP_TOKEN: bootstrap-token-2026-local-dev
