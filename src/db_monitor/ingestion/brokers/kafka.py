@@ -80,18 +80,26 @@ class KafkaConsumerAdapter:
         self._topics = list(topics)
         self._topic_partitions = topic_partitions
         self._consumer: AIOKafkaConsumer | None = None
+        # Manual partition assignment (topic_partitions provided) does not
+        # use a consumer group, so commit() is not available.
+        self._use_group: bool = topic_partitions is None
 
     async def start(self) -> None:
         consumer_kwargs = {
             "bootstrap_servers": self._bootstrap_servers,
-            "group_id": self._consumer_group,
             "auto_offset_reset": "earliest",
             "enable_auto_commit": False,
             **_security_kwargs(),
         }
         if self._topic_partitions is None:
+            # Topic-based subscription requires group coordination.
+            consumer_kwargs["group_id"] = self._consumer_group
             self._consumer = AIOKafkaConsumer(*self._topics, **consumer_kwargs)
         else:
+            # Manual partition assignment via assign() does not need a
+            # group coordinator — setting group_id would force start() to
+            # JOIN the coordinator first and fail with
+            # GroupCoordinatorNotAvailableError when it is unavailable.
             self._consumer = AIOKafkaConsumer(**consumer_kwargs)
 
         await self._consumer.start()
@@ -103,14 +111,20 @@ class KafkaConsumerAdapter:
             ]
             self._consumer.assign(assignments)
 
+    async def ack_batch(self, messages: list[BrokerMessage]) -> None:
+        """Acknowledge one processed batch of broker messages.
+
+        With manual partition assignment (no consumer group), offset commits
+        are not supported by aiokafka; the caller tracks progress via
+        checkpoints instead.  In group-based mode we commit offsets normally.
+        """
+        del messages
+        if self._consumer is not None and self._use_group:
+            await self._consumer.commit()
+
     async def stop(self) -> None:
         if self._consumer is not None:
             await self._consumer.stop()
-
-    async def ack_batch(self, messages: list[BrokerMessage]) -> None:
-        del messages
-        if self._consumer is not None:
-            await self._consumer.commit()
 
     async def lag_snapshot(self) -> dict[tuple[str, int], int]:
         """Return broker-side lag for every assigned partition.
@@ -145,6 +159,17 @@ class KafkaConsumerAdapter:
 
     async def _iterate_messages(self):
         assert self._consumer is not None
+        # Manual partition assignment (no consumer group) does not support
+        # commit(); use a no-op ack callback so workers don't hit
+        # IllegalOperation: Requires group_id. Checkpoints track progress
+        # instead of broker offset commits.
+        if self._use_group:
+            ack_callback = self._consumer.commit
+        else:
+            async def _noop_ack() -> None:
+                return None
+            ack_callback = _noop_ack
+
         async for raw_message in self._consumer:
             topic_partition = TopicPartition(
                 raw_message.topic,
@@ -160,7 +185,7 @@ class KafkaConsumerAdapter:
                 offset=raw_message.offset,
                 value=raw_message.value,
                 lag=lag,
-                ack_callback=self._consumer.commit,
+                ack_callback=ack_callback,
                 nack_callback=None,
             )
 

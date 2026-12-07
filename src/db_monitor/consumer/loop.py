@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 from db_monitor.core.config import settings
@@ -39,7 +40,11 @@ AnyConsumer = object  # Union of KafkaConsumerAdapter | RabbitMQConsumerAdapter
 
 # Flush a partial batch after this many idle seconds. Without an idle flush a
 # burst smaller than ``batch_size`` on a quiet topic never reaches the DB.
-BATCH_FLUSH_TIMEOUT_SECONDS = 5.0
+# Configurable via BATCH_FLUSH_TIMEOUT_SECONDS env var. Default 1.0s (was
+# hardcoded 5.0s, which caused partial-batch stalls when per-worker throughput
+# is below batch_size/5s — e.g. 6 workers × ~1088 ev/s × 5s = ~32k ev/s, but a
+# batch_size of 5000 needs 4.6s per worker to fill, right at the 5s boundary).
+BATCH_FLUSH_TIMEOUT_SECONDS = float(os.getenv("BATCH_FLUSH_TIMEOUT_SECONDS", "1.0"))
 
 # Thread pool for CPU-bound work (JSON parsing, PII masking, transformations).
 # Default workers = 4, configurable via env if needed.

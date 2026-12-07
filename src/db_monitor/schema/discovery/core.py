@@ -6,6 +6,7 @@ Extracts and registers table and column schemas from Debezium messages.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Any, Optional
 
@@ -29,6 +30,10 @@ from db_monitor.core.models import MonitoredColumn, MonitoredTable
 
 logger = logging.getLogger(__name__)
 
+# Minimum interval between schema metrics refreshes (seconds).
+# Running COUNT queries every batch is pure overhead at high throughput.
+_SCHEMA_METRICS_REFRESH_INTERVAL = 30.0
+
 
 class SchemaDiscovery:
     """Discovers and maintains schema catalog from Debezium CDC events."""
@@ -39,6 +44,10 @@ class SchemaDiscovery:
         self.session_factory = session_factory
         self._cache_ttl_seconds = cache_ttl_seconds
         self._table_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        # Batch table cache: (service_name, database_name, table_name) -> table_id.
+        # Avoids re-upserting and re-looking-up the same tables on every batch.
+        self._batch_table_cache: dict[tuple[str, str, str], int] = {}
+        self._last_schema_metrics_refresh: float = 0.0
         # Import here to avoid circular import:
         # state -> core -> state
         from db_monitor.schema.discovery.state import _registered_schema_discoveries
@@ -66,17 +75,77 @@ class SchemaDiscovery:
         events: list[Event],
         session,
     ) -> dict[int, Optional[int]]:
-        """Discover schema for a batch of events in a single round-trip."""
+        """Discover schema for a batch of events in a single round-trip.
+
+        Uses a batch-level cache for (service, db, table) -> table_id so
+        that already-known tables are not re-upserted on every batch.
+        Schema metrics refresh and backplane invalidation are rate-limited
+        to avoid per-batch overhead at high throughput.
+        """
         from db_monitor.schema.discovery.batch import process_events_batch as _batch_impl
 
-        result, table_key_list = await _batch_impl(events, session)
+        # Fast path: if all events map to cached tables, skip DB work entirely.
+        cached_result: dict[int, Optional[int]] = {}
+        uncached_events: list[Event] = []
 
-        # Invalidate caches and refresh metrics
+        for event in events:
+            if not event.event_data:
+                cached_result[id(event)] = None
+                continue
+
+            payload = event.event_data
+            source_coordinates = extract_source_coordinates(payload)
+            if source_coordinates is None or not source_coordinates.table_name:
+                cached_result[id(event)] = None
+                continue
+
+            db_name = source_coordinates.database_name or "unknown"
+            service_name = source_coordinates.service_name or "unknown"
+            topic_parts = (event.kafka_topic or "").split(".")
+            if topic_parts and topic_parts[0]:
+                service_name = topic_parts[0]
+            key = (service_name, db_name, source_coordinates.table_name)
+
+            table_id = self._batch_table_cache.get(key)
+            if table_id is not None:
+                cached_result[id(event)] = table_id
+            else:
+                uncached_events.append(event)
+
+        if not uncached_events:
+            return cached_result
+
+        result, table_key_list, table_id_map = await _batch_impl(
+            uncached_events, session
+        )
+
+        # Track which keys were already cached before this batch.
+        already_cached = set(self._batch_table_cache.keys())
+
+        # Update batch cache with newly discovered table IDs.
+        self._batch_table_cache.update(table_id_map)
+
+        # Invalidate caches only for newly discovered tables (not already cached).
+        seen_keys: set[tuple[str, str, str]] = set()
         for key in table_key_list:
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            if key in already_cached:
+                continue
             await self._invalidate_cluster_cache(key[0], key[2])
-        await self._refresh_schema_metrics(session)
 
-        return result
+        # Rate-limit schema metrics refresh to avoid COUNT queries every batch.
+        now = time.monotonic()
+        if (
+            now - self._last_schema_metrics_refresh
+            >= _SCHEMA_METRICS_REFRESH_INTERVAL
+        ):
+            await self._refresh_schema_metrics(session)
+            self._last_schema_metrics_refresh = now
+
+        cached_result.update(result)
+        return cached_result
 
     async def _process_event(
         self, event: Event, session: object  # noqa: ANN401

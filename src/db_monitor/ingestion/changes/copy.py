@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db_monitor.core.models import ColumnChange
+from db_monitor.core.models import ColumnChange, MonitoredColumn
 from db_monitor.ingestion.pg_copy import asyncpg_connection, jsonb
 
 _STAGING_TABLE = "column_changes_batch_staging"

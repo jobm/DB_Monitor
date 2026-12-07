@@ -13,7 +13,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 async def process_events_batch(
     events: list[Event],
     session,
-) -> tuple[dict[int, Optional[int]], list[tuple[str, str, str]]]:
+) -> tuple[
+    dict[int, Optional[int]],
+    list[tuple[str, str, str]],
+    dict[tuple[str, str, str], int],
+]:
     """Discover schema for a batch of events in a single round-trip.
 
     Collects unique (service, db, table) combinations across all events,
@@ -24,7 +28,7 @@ async def process_events_batch(
     result: dict[int, Optional[int]] = {}
 
     if not events:
-        return result, []
+        return result, [], {}
 
     # ---- Phase 1: collect unique (service, db, table) entries ----
     table_keys: dict[tuple[str, str, str], dict[str, object]] = {}
@@ -65,7 +69,7 @@ async def process_events_batch(
         event_table_keys.append((id(event), key))
 
     if not table_keys:
-        return result, []
+        return result, [], {}
 
     # ---- Phase 2: bulk upsert all unique tables ----
     table_values = list(table_keys.values())
@@ -157,4 +161,4 @@ async def process_events_batch(
             )
             await session.execute(col_stmt)
 
-    return result, list(table_keys.keys())
+    return result, list(table_keys.keys()), table_id_map

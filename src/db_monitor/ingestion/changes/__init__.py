@@ -29,6 +29,9 @@ class ChangeProcessor:
 
     def __init__(self, session_factory: Callable):
         self.session_factory = session_factory
+        # Cache: table_id -> list[MonitoredColumn]. Avoids re-querying
+        # the same table's columns on every batch at high throughput.
+        self._column_cache: dict[int, list[MonitoredColumn]] = {}
 
     async def process_event(self, event: Event, session=None) -> None:
         """Process an event and extract column changes."""
@@ -94,26 +97,37 @@ class ChangeProcessor:
         if not eligible:
             return []
 
-        # Fetch audit-enabled columns once per unique table
-        col_stmt = select(MonitoredColumn).where(
-            MonitoredColumn.table_id.in_(table_ids),
-            MonitoredColumn.audit_enabled.is_(True),
-        )
-        col_result = await session.execute(col_stmt)
-        all_columns = col_result.scalars().all()
-
+        # Fetch audit-enabled columns once per unique table, using cache
+        # to avoid re-querying the same table on every batch.
+        uncached_table_ids: set[int] = set()
         columns_by_table: dict[int, list[MonitoredColumn]] = {}
-        for col in all_columns:
-            columns_by_table.setdefault(col.table_id, []).append(col)
+        for table_id in table_ids:
+            cached = self._column_cache.get(table_id)
+            if cached is not None:
+                columns_by_table[table_id] = cached
+            else:
+                uncached_table_ids.add(table_id)
+
+        if uncached_table_ids:
+            col_stmt = select(MonitoredColumn).where(
+                MonitoredColumn.table_id.in_(uncached_table_ids),
+                MonitoredColumn.audit_enabled.is_(True),
+            )
+            col_result = await session.execute(col_stmt)
+            all_columns = col_result.scalars().all()
+            for col in all_columns:
+                columns_by_table.setdefault(col.table_id, []).append(col)
+                self._column_cache.setdefault(col.table_id, []).append(col)
 
         # Compute all changes in memory
         all_changes: list[ColumnChange] = []
         for event in eligible:
             payload = event.event_data or {}
             operation = event.operation
-            table_id = event.source_table_id
-            if table_id is None:
+            source_tid: int | None = event.source_table_id
+            if source_tid is None:
                 continue
+            table_id = source_tid
 
             old_data: dict[str, Any] | None = None
             new_data: dict[str, Any] | None = None

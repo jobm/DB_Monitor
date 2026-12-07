@@ -88,13 +88,16 @@ def produce(num_events: int, rate_per_sec: int, key_by_partition: bool) -> None:
             event = make_event(seq)
             payload = json.dumps(event)
 
-            # Route by partition to simulate even distribution
+            # Route by partition to simulate even distribution.
+            # When key_by_partition is False, omit the key entirely so
+            # Kafka uses round-robin partitioning across all partitions.
+            # The confluent_kafka default (murmur2) partitioner maps
+            # sequential integer keys to only a subset of partitions,
+            # so passing str(seq) as key does NOT achieve even distribution.
             if key_by_partition:
-                key = str(seq % NUM_PARTITIONS)
+                producer.produce(TOPIC, key=str(seq % NUM_PARTITIONS).encode(), value=payload.encode())
             else:
-                key = str(seq)
-
-            producer.produce(TOPIC, key=key.encode(), value=payload.encode())
+                producer.produce(TOPIC, value=payload.encode())
             sent += 1
 
             if sent % 1000 == 0:

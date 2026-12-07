@@ -136,16 +136,28 @@ async def _store_batch_graph_with_retries(
 
                         inserted_keys: set[tuple[str | None, int | None, int | None]] = set()
                         for event_obj in events:
-                            key = (event_obj.kafka_topic, event_obj.kafka_partition, event_obj.kafka_offset)
+                            key = (
+                                event_obj.kafka_topic,
+                                event_obj.kafka_partition,
+                                event_obj.kafka_offset,
+                            )
                             if key in inserted_lookup:
                                 inserted_keys.add(key)
 
                         inserted_events = [
-                            e for e in events
-                            if (e.kafka_topic, e.kafka_partition, e.kafka_offset) in inserted_keys
+                            event_obj for event_obj in events
+                            if (
+                                event_obj.kafka_topic,
+                                event_obj.kafka_partition,
+                                event_obj.kafka_offset,
+                            ) in inserted_keys
                         ]
                         for event_obj in inserted_events:
-                            key = (event_obj.kafka_topic, event_obj.kafka_partition, event_obj.kafka_offset)
+                            key = (
+                                event_obj.kafka_topic,
+                                event_obj.kafka_partition,
+                                event_obj.kafka_offset,
+                            )
                             inserted_id = inserted_lookup.get(key)
                             if inserted_id is not None:
                                 event_obj.id = inserted_id

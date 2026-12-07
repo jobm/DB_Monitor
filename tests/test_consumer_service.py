@@ -1897,7 +1897,9 @@ async def test_consumer_task_assigns_explicit_topic_partitions(monkeypatch):
 
     assert fake_consumer.topics == ()
 
-    assert fake_consumer.kwargs["group_id"] == "group-a"
+    # Manual partition assignment (topic_partitions provided) does not use
+    # a consumer group, so group_id must not be set.
+    assert "group_id" not in fake_consumer.kwargs
 
     assert [
 
