@@ -143,6 +143,20 @@ async def _message_loop(
 
     try:
         while True:
+            # Check circuit breaker before pulling messages; if open, back off
+            # and let already-queued messages wait rather than draining the
+            # queue faster than the DB can absorb.
+            if not breaker.can_execute():
+                logger.warning(
+                    "Circuit breaker open for cluster '%s', skipping message processing",
+                    cluster_name,
+                )
+                await asyncio.sleep(1.0)
+                continue
+
+            # Wait for the first message (blocking, with timeout for partial
+            # batch flush).  Then drain any additional messages already in the
+            # queue so we can process them concurrently through the CPU pool.
             timeout: float | None = None
             if batch:
                 elapsed = (
@@ -151,7 +165,7 @@ async def _message_loop(
                 timeout = max(0.0, batch_timeout - elapsed)
 
             try:
-                msg = await asyncio.wait_for(
+                first_msg = await asyncio.wait_for(
                     message_queue.get(),
                     timeout=timeout,
                 )
@@ -174,45 +188,54 @@ async def _message_loop(
                 batch = []
                 continue
 
-            if msg is None:
+            if first_msg is None:
                 break
 
-            if not breaker.can_execute():
-                logger.warning(
-                    "Circuit breaker open for cluster '%s', skipping message processing",
-                    cluster_name,
-                )
-                await asyncio.sleep(1.0)
-                continue
+            messages: list[BrokerMessage] = [first_msg]
+            while len(messages) < batch_size:
+                try:
+                    extra = message_queue.get_nowait()
+                    if extra is None:
+                        # Shutdown sentinel — put it back so the outer loop
+                        # can see it on the next iteration.
+                        await message_queue.put(extra)
+                        break
+                    messages.append(extra)
+                except asyncio.QueueEmpty:
+                    break
 
-            current_event: Event | None = None
-            try:
-                if msg.value is None:
-                    # Debezium emits tombstones (null values) after delete events;
-                    # the delete itself already arrived as a payload with op="d".
-                    logger.debug(
-                        "Skipping tombstone destination=%s partition=%d offset=%d",
-                        msg.destination,
-                        msg.partition,
-                        msg.offset,
-                    )
-                    await msg.ack_callback()
-                    runtime["last_message_at"] = _utc_now_iso()
-                    continue
+            # Separate tombstones (null values) from regular messages.
+            tombstones = [m for m in messages if m.value is None]
+            regular = [m for m in messages if m.value is not None]
 
-                data = msg.value.decode("utf-8")
+            for msg in tombstones:
                 logger.debug(
-                    "Received message destination=%s partition=%d offset=%d",
+                    "Skipping tombstone destination=%s partition=%d offset=%d",
                     msg.destination,
                     msg.partition,
                     msg.offset,
                 )
+                await msg.ack_callback()
+                runtime["last_message_at"] = _utc_now_iso()
 
-                # Offload CPU-bound event processing to thread pool
-                event = await _process_event_cpu(data, msg, cluster_name, broker_kind)
-                current_event = event
+            # ---- Concurrent CPU-bound parsing (JSON, PII masking, transforms) ----
+            parsed: list[tuple[Event, BrokerMessage]] = []
+            if regular:
+                parse_results = await asyncio.gather(
+                    *[
+                        _process_event_cpu(
+                            m.value.decode("utf-8"), m, cluster_name, broker_kind
+                        )
+                        for m in regular
+                    ]
+                )
+                parsed = list(zip(parse_results, regular))
 
-                # Record metrics after thread pool completes
+            # ---- Sequential per-event routing (filter, quota, batch) ----
+            for event, msg in parsed:
+                data = msg.value.decode("utf-8")
+                current_event: Event | None = event
+
                 runtime["last_message_at"] = _utc_now_iso()
                 lag_val = msg.lag
                 _update_runtime_lag(
@@ -223,7 +246,6 @@ async def _message_loop(
                     msg.offset,
                     lag_val,
                 )
-                # Emit per-partition lag metric for alerting/visibility
                 if lag_val is not None:
                     consumer_partition_lag.labels(
                         cluster=cluster_name,
@@ -236,44 +258,21 @@ async def _message_loop(
                     operation=event.operation or "unknown",
                 ).inc()
 
-                with start_span(
-                    "kafka.consumer.message",
-                    attributes={
-                        "db_monitor.cluster": cluster_name,
-                        "messaging.system": broker_kind,
-                        "messaging.destination.name": msg.destination,
-                        "messaging.destination.partition.id": msg.partition,
-                        "messaging.message.id": msg.offset,
-                    },
-                ):
-                    if not event_pipeline.should_process(event):
-                        await _handle_filtered_event(
-                            event=event,
-                            msg=msg,
-                            runtime=runtime,
-                            cluster_name=cluster_name,
-                            consumer_group=consumer_group,
-                            broker_kind=broker_kind,
-                            breaker=breaker,
-                        )
-                        continue
-
-                    if settings.ingestion.quota_enabled:
-                        quota_decision = await quota_limiter.apply(event)
-                        if quota_decision.throttled:
-                            ingestion_quota_throttled_total.labels(
-                                dimension=quota_decision.dimension or "unknown",
-                                identity=quota_decision.key or "unknown",
-                            ).inc()
-                            ingestion_quota_sleep_seconds.observe(
-                                quota_decision.sleep_seconds
-                            )
-
-                        if not quota_decision.allowed:
-                            await _handle_quota_dropped_event(
+                try:
+                    with start_span(
+                        "kafka.consumer.message",
+                        attributes={
+                            "db_monitor.cluster": cluster_name,
+                            "messaging.system": broker_kind,
+                            "messaging.destination.name": msg.destination,
+                            "messaging.destination.partition.id": msg.partition,
+                            "messaging.message.id": msg.offset,
+                        },
+                    ):
+                        if not event_pipeline.should_process(event):
+                            await _handle_filtered_event(
                                 event=event,
                                 msg=msg,
-                                quota_decision=quota_decision,
                                 runtime=runtime,
                                 cluster_name=cluster_name,
                                 consumer_group=consumer_group,
@@ -282,89 +281,121 @@ async def _message_loop(
                             )
                             continue
 
-                    if enable_batch:
-                        if not batch:
-                            last_batch_time = asyncio.get_event_loop().time()
-                        batch.append((event, data, msg))
-                        batch_elapsed = asyncio.get_event_loop().time() - last_batch_time
-                        if len(batch) >= batch_size or batch_elapsed >= batch_timeout:
-                            batch_processed = await _process_batch(
-                                batch,
-                                consumer.ack_batch,  # type: ignore[union-attr,attr-defined]
-                                dlq_publisher,
-                                dlq_destination,
-                                enable_dlq,
-                                runtime,
-                                cluster_name,
-                                consumer_group,
-                                broker_kind,
-                            )
-                            if not batch_processed:
-                                raise ConsumerStopRequested("Batch processing aborted before ack.")
-                            batch = []
-                    else:
-                        processed = await _process_single_event(
-                            event,
-                            msg,
-                            dlq_publisher=dlq_publisher,
-                            dlq_destination=dlq_destination,
-                            enable_dlq=enable_dlq,
-                            raw_data=data,
-                            runtime=runtime,
-                            cluster_name=cluster_name,
-                            consumer_group=consumer_group,
-                            broker_kind=broker_kind,
-                        )
-                        if not processed:
-                            raise ConsumerStopRequested(
-                                "Message processing aborted before ack."
-                            )
+                        if settings.ingestion.quota_enabled:
+                            quota_decision = await quota_limiter.apply(event)
+                            if quota_decision.throttled:
+                                ingestion_quota_throttled_total.labels(
+                                    dimension=quota_decision.dimension or "unknown",
+                                    identity=quota_decision.key or "unknown",
+                                ).inc()
+                                ingestion_quota_sleep_seconds.observe(
+                                    quota_decision.sleep_seconds
+                                )
 
-                breaker.record_success()
+                            if not quota_decision.allowed:
+                                await _handle_quota_dropped_event(
+                                    event=event,
+                                    msg=msg,
+                                    quota_decision=quota_decision,
+                                    runtime=runtime,
+                                    cluster_name=cluster_name,
+                                    consumer_group=consumer_group,
+                                    broker_kind=broker_kind,
+                                    breaker=breaker,
+                                )
+                                continue
 
-            except asyncio.CancelledError:
-                logger.info("Consumer task received cancellation signal")
-                raise
-            except ConsumerStopRequested:
-                breaker.record_failure()
-                raise
-            except Exception as e:
-                logger.exception("Error processing message: %s", e)
-                raw_payload = (
-                    msg.value.decode("utf-8", errors="replace")
-                    if msg.value is not None
-                    else ""
-                )
-                should_continue = await _handle_message_processing_error(
-                    msg=msg,
-                    raw_payload=raw_payload,
-                    exc=e,
-                    dlq_publisher=dlq_publisher,
-                    dlq_destination=dlq_destination,
-                    enable_dlq=enable_dlq,
-                    broker_kind=broker_kind,
-                )
-                breaker.record_failure()
-                if not should_continue:
+                        if enable_batch:
+                            if not batch:
+                                last_batch_time = asyncio.get_event_loop().time()
+                            batch.append((event, data, msg))
+                            batch_elapsed = (
+                                asyncio.get_event_loop().time()
+                                - last_batch_time
+                            )
+                            if (
+                                len(batch) >= batch_size
+                                or batch_elapsed >= batch_timeout
+                            ):
+                                batch_processed = await _process_batch(
+                                    batch,
+                                    consumer.ack_batch,  # type: ignore[union-attr,attr-defined]
+                                    dlq_publisher,
+                                    dlq_destination,
+                                    enable_dlq,
+                                    runtime,
+                                    cluster_name,
+                                    consumer_group,
+                                    broker_kind,
+                                )
+                                if not batch_processed:
+                                    raise ConsumerStopRequested(
+                                        "Batch processing aborted before ack."
+                                    )
+                                batch = []
+                        else:
+                            processed = await _process_single_event(
+                                event,
+                                msg,
+                                dlq_publisher=dlq_publisher,
+                                dlq_destination=dlq_destination,
+                                enable_dlq=enable_dlq,
+                                raw_data=data,
+                                runtime=runtime,
+                                cluster_name=cluster_name,
+                                consumer_group=consumer_group,
+                                broker_kind=broker_kind,
+                            )
+                            if not processed:
+                                raise ConsumerStopRequested(
+                                    "Message processing aborted before ack."
+                                )
+
+                    breaker.record_success()
+
+                except asyncio.CancelledError:
+                    logger.info("Consumer task received cancellation signal")
                     raise
-
-                fallback_event = (
-                    current_event
-                    if current_event is not None
-                    else _fallback_event_from_message(msg, raw_payload)
-                )
-                acknowledged = await _ack_message_and_record_progress(
-                    msg=msg,
-                    event=fallback_event,
-                    runtime=runtime,
-                    cluster_name=cluster_name,
-                    consumer_group=consumer_group,
-                    broker_kind=broker_kind,
-                )
-                if not acknowledged:
-                    raise ConsumerStopRequested(
-                        "DLQ-handled message could not be acknowledged."
+                except ConsumerStopRequested:
+                    breaker.record_failure()
+                    raise
+                except Exception as e:
+                    logger.exception("Error processing message: %s", e)
+                    raw_payload = (
+                        msg.value.decode("utf-8", errors="replace")
+                        if msg.value is not None
+                        else ""
                     )
+                    should_continue = await _handle_message_processing_error(
+                        msg=msg,
+                        raw_payload=raw_payload,
+                        exc=e,
+                        dlq_publisher=dlq_publisher,
+                        dlq_destination=dlq_destination,
+                        enable_dlq=enable_dlq,
+                        broker_kind=broker_kind,
+                    )
+                    breaker.record_failure()
+                    if not should_continue:
+                        raise
+
+                    fallback_event = (
+                        current_event
+                        if current_event is not None
+                        else _fallback_event_from_message(msg, raw_payload)
+                    )
+                    acknowledged = await _ack_message_and_record_progress(
+                        msg=msg,
+                        event=fallback_event,
+                        runtime=runtime,
+                        cluster_name=cluster_name,
+                        consumer_group=consumer_group,
+                        broker_kind=broker_kind,
+                    )
+                    if not acknowledged:
+                        raise ConsumerStopRequested(
+                            "DLQ-handled message could not be acknowledged."
+                        )
 
     finally:
         pump_task.cancel()
