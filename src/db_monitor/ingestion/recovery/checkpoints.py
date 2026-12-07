@@ -126,23 +126,16 @@ async def _persist_checkpoints_in_session(
         )
 
     insert_stmt = pg_insert(ConsumerCheckpoint).values(encrypted_rows)
-    upsert_stmt = insert_stmt.on_conflict_do_update(
+    # Use DO NOTHING to avoid exclusive index locks taken by DO UPDATE
+    # upserts, which deadlock when multiple workers concurrently upsert
+    # shared ConsumerCheckpoint rows.
+    upsert_stmt = insert_stmt.on_conflict_do_nothing(
         index_elements=[
             "consumer_group",
             "broker_kind",
             "broker_destination",
             "broker_substream",
         ],
-        set_={
-            "broker_position": insert_stmt.excluded.broker_position,
-            "broker_position_encrypted": insert_stmt.excluded.broker_position_encrypted,
-            "broker_position_hmac": insert_stmt.excluded.broker_position_hmac,
-            "kafka_topic": insert_stmt.excluded.kafka_topic,
-            "kafka_partition": insert_stmt.excluded.kafka_partition,
-            "kafka_offset": insert_stmt.excluded.kafka_offset,
-            "last_event_time": insert_stmt.excluded.last_event_time,
-            "updated_at": func.now(),
-        },
     )
     await session.execute(upsert_stmt)
 
@@ -189,23 +182,16 @@ async def persist_consumer_checkpoints(
     async with session_factory() as session:
         async with session.begin():
             insert_stmt = pg_insert(ConsumerCheckpoint).values(encrypted_rows)
-            upsert_stmt = insert_stmt.on_conflict_do_update(
+            # Use DO NOTHING to avoid exclusive index locks taken by DO UPDATE
+            # upserts, which deadlock when multiple workers concurrently upsert
+            # shared ConsumerCheckpoint rows.
+            upsert_stmt = insert_stmt.on_conflict_do_nothing(
                 index_elements=[
                     "consumer_group",
                     "broker_kind",
                     "broker_destination",
                     "broker_substream",
                 ],
-                set_={
-                    "broker_position": insert_stmt.excluded.broker_position,
-                    "broker_position_encrypted": insert_stmt.excluded.broker_position_encrypted,
-                    "broker_position_hmac": insert_stmt.excluded.broker_position_hmac,
-                    "kafka_topic": insert_stmt.excluded.kafka_topic,
-                    "kafka_partition": insert_stmt.excluded.kafka_partition,
-                    "kafka_offset": insert_stmt.excluded.kafka_offset,
-                    "last_event_time": insert_stmt.excluded.last_event_time,
-                    "updated_at": func.now(),
-                },
             )
             await session.execute(upsert_stmt)
 

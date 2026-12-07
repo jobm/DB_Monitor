@@ -14,11 +14,11 @@ from db_monitor.core.models import Event
 from db_monitor.extensions import AsyncSessionLocal
 from db_monitor.ingestion.changes import ChangeProcessor
 from db_monitor.ingestion.event_storage.copy import copy_events_batch
+from db_monitor.ingestion.event_storage.insert import _insert_event_record
 from db_monitor.ingestion.event_storage.identity import (
     _populate_row_identity,
     _populate_row_identity_batch,
 )
-from db_monitor.ingestion.event_storage.insert import _insert_event_record
 from db_monitor.ingestion.recovery import _persist_checkpoints_in_session
 from db_monitor.metrics import db_write_duration_seconds
 from db_monitor.schema import SchemaDiscovery
@@ -27,7 +27,6 @@ logger = logging.getLogger(__name__)
 
 schema_discovery = SchemaDiscovery(AsyncSessionLocal)
 change_processor = ChangeProcessor(AsyncSessionLocal)
-
 
 async def _store_event_graph_with_retries(
     session_factory: Callable[[], AsyncSession],
@@ -102,6 +101,9 @@ async def _store_batch_graph_with_retries(
     separate DB round trip.
 
     Returns a set of event-position keys for newly inserted rows.
+
+    Writes each batch in a single transaction with COPY bulk insert,
+    schema discovery, change extraction, and checkpoint persistence.
     """
     if not events:
         return set()

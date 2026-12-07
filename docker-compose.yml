@@ -133,6 +133,11 @@ services:
       KAFKA_BROKER: kafka:9092
       JWT_SECRET_FILE: /run/secrets/monitor_jwt_secret
       JWT_SECRET_NEXT_FILE: /run/secrets/monitor_jwt_secret_next
+      BOOTSTRAP_TOKEN: bootstrap-token-2026-local-dev
+      ENCRYPTION_KEY: local-dev-encryption-key-32-chars-long!!
+      CONSUMER_WORKERS: 6
+      BATCH_SIZE: 500
+      KAFKA_CLUSTERS: '[{"name":"default","bootstrap_servers":["kafka:9092"],"topics":["scale-test-topic-6"],"topic_partitions":{"scale-test-topic-6":[0,1,2,3,4,5]},"consumer_group":"scale-test-group"}]'
     depends_on:
       - kafka
       - postgres-monitor

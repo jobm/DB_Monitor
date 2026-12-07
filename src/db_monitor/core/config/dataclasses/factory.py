@@ -110,6 +110,12 @@ def _build_settings_from_env() -> "AppSettings":
         readiness_max_dlq_messages=int(
             os.getenv("READINESS_MAX_DLQ_MESSAGES", "0")
         ),
+        consumer_pause_lag_threshold=int(
+            os.getenv("CONSUMER_PAUSE_LAG_THRESHOLD", "5000")
+        ),
+        consumer_workers=int(
+            os.getenv("CONSUMER_WORKERS", "1")
+        ),
         slo_rolling_window_days=int(
             os.getenv("SLO_ROLLING_WINDOW_DAYS", "30")
         ),

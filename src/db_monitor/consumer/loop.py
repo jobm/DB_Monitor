@@ -7,8 +7,6 @@ import contextlib
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
-from typing import cast
-
 from db_monitor.core.config import settings
 from db_monitor.core.models import Event
 from db_monitor.ingestion.brokers import BrokerMessage, DeadLetterPublisher
@@ -151,19 +149,6 @@ async def _message_loop(
                     asyncio.get_event_loop().time() - last_batch_time
                 )
                 timeout = max(0.0, batch_timeout - elapsed)
-
-            # Circuit breaker: pause consumption when lag exceeds threshold.
-            # Messages remain in the queue; we simply don't dequeue them
-            # until lag drops back below the limit.
-            lag_total = int(cast(int, runtime.get("lag_total") or 0))
-            if lag_total > settings.consumer_pause_lag_threshold:
-                logger.warning(
-                    "Consumer lag %d exceeds threshold %d, pausing consumption",
-                    lag_total,
-                    settings.consumer_pause_lag_threshold,
-                )
-                await asyncio.sleep(1.0)
-                continue
 
             try:
                 msg = await asyncio.wait_for(

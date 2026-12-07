@@ -128,7 +128,12 @@ class SchemaDiscovery:
         table_name: str,
         topic_name: str,
     ) -> int:
-        """Upsert a monitored table and return its ID."""
+        """Upsert a monitored table and return its ID.
+
+        Schema metrics are refreshed lazily in ``process_events_batch``
+        instead of per-event to avoid running COUNT queries for every
+        event in a batch.
+        """
         table_id = await upsert_table(
             session,
             service_name=service_name,
@@ -136,7 +141,6 @@ class SchemaDiscovery:
             table_name=table_name,
             topic_name=topic_name,
         )
-        await self._refresh_schema_metrics(session)
         return table_id
 
     async def _upsert_columns(
@@ -147,8 +151,6 @@ class SchemaDiscovery:
     ) -> None:
         """Upsert columns from Debezium schema or inferred row payloads."""
         await upsert_columns(session, table_id, column_definitions)
-        if column_definitions:
-            await self._refresh_schema_metrics(session)
 
     def _invalidate_table_cache(
         self, service_name: str, table_name: str

@@ -14,10 +14,28 @@ from db_monitor.main import app
 from db_monitor.routes.ops import health as health_router
 
 
+def _iter_app_routes():
+    """Yield every flattened route on the app.
+
+    FastAPI >=0.140 nests ``include_router`` calls as ``_IncludedRouter``
+    wrappers, so ``app.routes`` no longer exposes flattened ``APIRoute``
+    objects with ``path``/``dependencies``. Walk the tree via
+    ``fastapi.routing._iter_routes_with_context`` when available and fall
+    back to the flat list for older versions.
+    """
+    try:
+        from fastapi.routing import _iter_routes_with_context
+
+        for route, _ctx in _iter_routes_with_context(app.routes):
+            yield route
+    except ImportError:  # pragma: no cover - older FastAPI
+        yield from app.routes
+
+
 def _route_dependencies(path: str) -> list[object]:
     """Return the dependency callables registered on a route path."""
     deps: list[object] = []
-    for route in app.routes:
+    for route in _iter_app_routes():
         if getattr(route, "path", None) == path:
             for dep in route.dependencies:
                 deps.append(dep.dependency)

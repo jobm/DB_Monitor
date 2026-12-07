@@ -72,19 +72,12 @@ async def process_events_batch(
     insert_stmt = (
         pg_insert(MonitoredTable)
         .values(table_values)
-        .on_conflict_do_update(
+        .on_conflict_do_nothing(
             index_elements=[
                 "service_name",
                 "database_name",
                 "table_name",
             ],
-            set_={
-                "topic_name": (
-                    pg_insert(MonitoredTable)
-                    .excluded.topic_name
-                ),
-                "is_active": True,
-            },
         )
         .returning(
             MonitoredTable.id,
@@ -98,6 +91,35 @@ async def process_events_batch(
         (row.service_name, row.database_name, row.table_name): row.id
         for row in table_result.fetchall()
     }
+
+    # Look up IDs for tables that already existed (DO NOTHING skips them).
+    missing_keys = [k for k in table_keys if k not in table_id_map]
+    if missing_keys:
+        from sqlalchemy import select
+
+        sel = (
+            select(
+                MonitoredTable.service_name,
+                MonitoredTable.database_name,
+                MonitoredTable.table_name,
+                MonitoredTable.id,
+            ).where(
+                MonitoredTable.service_name.in_(
+                    {k[0] for k in missing_keys}
+                ),
+                MonitoredTable.database_name.in_(
+                    {k[1] for k in missing_keys}
+                ),
+                MonitoredTable.table_name.in_(
+                    {k[2] for k in missing_keys}
+                ),
+            )
+        )
+        existing_result = await session.execute(sel)
+        for service_name, database_name, table_name, table_id in (
+            existing_result.fetchall()
+        ):
+            table_id_map[(service_name, database_name, table_name)] = table_id
 
     # ---- Phase 3: collect column definitions per table ----
     table_columns: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
@@ -130,19 +152,8 @@ async def process_events_batch(
                     for col in column_defs
                 ]
             )
-            col_stmt = insert_col_stmt.on_conflict_do_update(
+            col_stmt = insert_col_stmt.on_conflict_do_nothing(
                 index_elements=["table_id", "column_name"],
-                set_={
-                    "data_type": (
-                        insert_col_stmt.excluded.data_type  # type: ignore[attr-defined]
-                    ),
-                    "is_primary_key": (
-                        insert_col_stmt.excluded.is_primary_key  # type: ignore[attr-defined]
-                    ),
-                    "is_nullable": (
-                        insert_col_stmt.excluded.is_nullable  # type: ignore[attr-defined]
-                    ),
-                },
             )
             await session.execute(col_stmt)
 
