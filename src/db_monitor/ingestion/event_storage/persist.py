@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import random
+import time
 from typing import Callable, Optional
 
 from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
@@ -24,6 +26,24 @@ from db_monitor.metrics import db_write_duration_seconds
 from db_monitor.schema import SchemaDiscovery
 
 logger = logging.getLogger(__name__)
+
+# Log sub-phase timings of _store_batch_graph_with_retries for bottleneck analysis.
+_LOG_BATCH_PERSIST_PHASES = (
+    os.getenv("LOG_BATCH_PERSIST_PHASES", "false").lower() == "true"
+)
+
+
+def _log_batch_phase(phase: str, duration: float, count: int = 0) -> None:
+    """Log a batch-persist sub-phase duration for throughput analysis."""
+    if _LOG_BATCH_PERSIST_PHASES:
+        count_str = f" ({count} events)" if count else ""
+        logger.info(
+            "BATCH_PERSIST_PHASE phase=%s duration_ms=%.1f%s",
+            phase,
+            duration * 1000,
+            count_str,
+        )
+
 
 schema_discovery = SchemaDiscovery(AsyncSessionLocal)
 change_processor = ChangeProcessor(AsyncSessionLocal)
@@ -117,21 +137,35 @@ async def _store_batch_graph_with_retries(
             ).time():
                 async with session_factory() as session:
                     async with session.begin():
+                        t0 = time.perf_counter()
                         table_id_map = (
                             await schema_discovery.process_events_batch(
                                 events,
                                 session=session,
                             )
                         )
+                        t1 = time.perf_counter()
+                        _log_batch_phase("schema_discovery", t1 - t0, len(events))
+
                         for event_obj in events:
                             event_obj.source_table_id = table_id_map.get(
                                 id(event_obj)
                             )
 
+                        t2 = time.perf_counter()
                         await _populate_row_identity_batch(session, events)
+                        t3 = time.perf_counter()
+                        _log_batch_phase(
+                            "row_identity", t3 - t2, len(events)
+                        )
 
+                        t4 = time.perf_counter()
                         inserted_lookup = await copy_events_batch(
                             session, events
+                        )
+                        t5 = time.perf_counter()
+                        _log_batch_phase(
+                            "copy_events_batch", t5 - t4, len(events)
                         )
 
                         inserted_keys: set[tuple[str | None, int | None, int | None]] = set()
@@ -162,18 +196,28 @@ async def _store_batch_graph_with_retries(
                             if inserted_id is not None:
                                 event_obj.id = inserted_id
 
+                        t6 = time.perf_counter()
                         await change_processor.copy_changes_batch(
                             inserted_events,
                             session=session,
                         )
+                        t7 = time.perf_counter()
+                        _log_batch_phase(
+                            "copy_changes_batch", t7 - t6, len(inserted_events)
+                        )
 
                         # Persist checkpoints in the same transaction as the
                         # batch insert — avoids a separate DB round trip.
+                        t8 = time.perf_counter()
                         await _persist_checkpoints_in_session(
                             session,
                             inserted_events,
                             consumer_group=consumer_group,
                             broker_kind=broker_kind,
+                        )
+                        t9 = time.perf_counter()
+                        _log_batch_phase(
+                            "persist_checkpoints", t9 - t8, len(inserted_events)
                         )
 
                         return inserted_keys

@@ -13,9 +13,9 @@ services:
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka.dns.podman:9092,PLAINTEXT_HOST://localhost:9093
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9093
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
     ports:
       - "9093:9093"
@@ -26,7 +26,7 @@ services:
       - "8080:8080"
     environment:
       KAFKA_CLUSTERS_0_NAME: local
-      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: localhost:9093
     depends_on:
       - kafka
 
@@ -130,14 +130,14 @@ services:
       APP_SHUTDOWN_TIMEOUT_SECONDS: ${APP_SHUTDOWN_TIMEOUT_SECONDS:-45}
       ALLOW_BOOTSTRAP: ${ALLOW_BOOTSTRAP:-false}
       POSTGRES_URL_FILE: /run/secrets/monitor_postgres_url
-      KAFKA_BROKER: kafka.dns.podman:9092
+      KAFKA_BROKER: localhost:9093
       JWT_SECRET_FILE: /run/secrets/monitor_jwt_secret
       JWT_SECRET_NEXT_FILE: /run/secrets/monitor_jwt_secret_next
       BOOTSTRAP_TOKEN: bootstrap-token-2026-local-dev
       ENCRYPTION_KEY: local-dev-encryption-key-32-chars-long!!
       CONSUMER_WORKERS: 6
-      BATCH_SIZE: 500
-      KAFKA_CLUSTERS: '[{"name":"default","bootstrap_servers":["kafka.dns.podman:9092"],"topics":["scale-test-topic-6"],"topic_partitions":{"scale-test-topic-6":[0,1,2,3,4,5]},"consumer_group":"scale-test-group"}]'
+      BATCH_SIZE: 5000
+      KAFKA_CLUSTERS: '[{"name":"default","bootstrap_servers":["localhost:9093"],"topics":["scale-test-topic-6d"],"topic_partitions":{"scale-test-topic-6d":[0,1,2,3,4,5]},"consumer_group":"scale-test-group"}]'
     depends_on:
       - kafka
       - postgres-monitor

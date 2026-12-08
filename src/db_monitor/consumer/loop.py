@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from db_monitor.core.config import settings
@@ -36,6 +37,21 @@ from db_monitor.consumer.handlers import _handle_filtered_event, _handle_quota_d
 
 logger = logging.getLogger(__name__)
 
+# Throughput instrumentation: log phase timings when enabled via env var.
+_LOG_CONSUMER_PHASES = os.getenv("LOG_CONSUMER_PHASES", "false").lower() == "true"
+
+
+def _log_phase(phase: str, duration: float, count: int = 0) -> None:
+    """Log a consumer phase duration for throughput analysis."""
+    if _LOG_CONSUMER_PHASES:
+        count_str = f" ({count} events)" if count else ""
+        logger.info(
+            "CONSUMER_PHASE phase=%s duration_ms=%.1f%s",
+            phase,
+            duration * 1000,
+            count_str,
+        )
+
 AnyConsumer = object  # Union of KafkaConsumerAdapter | RabbitMQConsumerAdapter
 
 # Flush a partial batch after this many idle seconds. Without an idle flush a
@@ -47,16 +63,63 @@ AnyConsumer = object  # Union of KafkaConsumerAdapter | RabbitMQConsumerAdapter
 BATCH_FLUSH_TIMEOUT_SECONDS = float(os.getenv("BATCH_FLUSH_TIMEOUT_SECONDS", "1.0"))
 
 # Thread pool for CPU-bound work (JSON parsing, PII masking, transformations).
-# Default workers = 4, configurable via env if needed.
+# Kept at 4 workers: json.loads() is GIL-bound in CPython so extra threads add
+# contention without parallelism.  Parsing runs synchronously in the event loop
+# (see _process_event_sync) to avoid thread context-switch overhead.
 _CPU_POOL: ThreadPoolExecutor | None = None
 
 
 def _get_cpu_pool() -> ThreadPoolExecutor:
-    """Get or create the thread pool for CPU-bound event processing."""
+    """Get or create the thread pool for CPU-bound event processing.
+
+    Retained for potential future use; parsing currently runs synchronously.
+    """
     global _CPU_POOL
     if _CPU_POOL is None:
         _CPU_POOL = ThreadPoolExecutor(max_workers=4)
     return _CPU_POOL
+
+
+def _process_event_sync(
+    raw_data: str,
+    msg: BrokerMessage,
+    cluster_name: str,
+    broker_kind: str,
+) -> Event:
+    """Process a single event synchronously (CPU-bound work).
+
+    Runs in the event loop directly (no thread pool) because ``json.loads`` is
+    GIL-bound in CPython: extra threads add contention without parallelism.
+    Blocking the event loop during batch parsing is acceptable since each
+    worker process owns its loop and has no concurrent async work during a
+    batch.
+    """
+    parsed = parse_event_payload(raw_data)
+    operation = extract_operation(parsed.event_data or {})
+    service_name = _get_canonical_service_name(
+        msg.destination,
+        parsed.service_name,
+    )
+
+    event = Event(
+        event_type=parsed.event_type,
+        event_time=parsed.event_time,
+        user_id=parsed.user_id,
+        service_name=service_name,
+        kafka_topic=msg.destination,
+        kafka_partition=msg.partition,
+        kafka_offset=msg.offset,
+        event_data=parsed.event_data,
+        raw_payload=parsed.raw_payload,
+        operation=operation,
+    )
+
+    # Apply filtering and transformation (masking, custom processors)
+    if not event_pipeline.should_process(event):
+        return event  # Return as-is; filtering handled by caller
+
+    event = event_pipeline.transform(event)
+    return event
 
 
 async def _process_event_cpu(
@@ -67,41 +130,12 @@ async def _process_event_cpu(
 ) -> Event:
     """Process a single event in the thread pool (CPU-bound work).
 
-    This offloads JSON parsing, event type extraction, user/service identification,
-    PII masking, and custom processor execution from the async event loop.
+    Retained for potential future use; parsing currently runs synchronously
+    via ``_process_event_sync`` because ``json.loads`` is GIL-bound.
     """
     loop = asyncio.get_running_loop()
     cpu_pool = _get_cpu_pool()
-
-    def _sync_process() -> Event:
-        parsed = parse_event_payload(raw_data)
-        operation = extract_operation(parsed.event_data or {})
-        service_name = _get_canonical_service_name(
-            msg.destination,
-            parsed.service_name,
-        )
-
-        event = Event(
-            event_type=parsed.event_type,
-            event_time=parsed.event_time,
-            user_id=parsed.user_id,
-            service_name=service_name,
-            kafka_topic=msg.destination,
-            kafka_partition=msg.partition,
-            kafka_offset=msg.offset,
-            event_data=parsed.event_data,
-            raw_payload=parsed.raw_payload,
-            operation=operation,
-        )
-
-        # Apply filtering and transformation (masking, custom processors)
-        if not event_pipeline.should_process(event):
-            return event  # Return as-is; filtering handled by caller
-
-        event = event_pipeline.transform(event)
-        return event
-
-    return await loop.run_in_executor(cpu_pool, _sync_process)
+    return await loop.run_in_executor(cpu_pool, _process_event_sync, raw_data, msg, cluster_name, broker_kind)
 
 
 async def _message_loop(
@@ -169,12 +203,15 @@ async def _message_loop(
                 )
                 timeout = max(0.0, batch_timeout - elapsed)
 
+            queue_wait_start = time.perf_counter()
             try:
                 first_msg = await asyncio.wait_for(
                     message_queue.get(),
                     timeout=timeout,
                 )
             except asyncio.TimeoutError:
+                queue_wait_ms = (time.perf_counter() - queue_wait_start) * 1000
+                _log_phase("queue_wait_timeout", queue_wait_ms / 1000, len(batch))
                 batch_processed = await _process_batch(
                     batch,
                     consumer.ack_batch,  # type: ignore[union-attr,attr-defined]
@@ -209,7 +246,9 @@ async def _message_loop(
                 except asyncio.QueueEmpty:
                     break
 
-            # Separate tombstones (null values) from regular messages.
+            drain_ms = (time.perf_counter() - queue_wait_start) * 1000
+            _log_phase("queue_wait_and_drain", drain_ms / 1000, len(messages))
+
             tombstones = [m for m in messages if m.value is None]
             regular = [m for m in messages if m.value is not None]
 
@@ -223,20 +262,24 @@ async def _message_loop(
                 await msg.ack_callback()
                 runtime["last_message_at"] = _utc_now_iso()
 
-            # ---- Concurrent CPU-bound parsing (JSON, PII masking, transforms) ----
+            # ---- Synchronous CPU-bound parsing (JSON, PII masking, transforms) ----
+            # Runs in the event loop directly (no thread pool) because json.loads
+            # is GIL-bound in CPython: threads add contention without parallelism.
+            parse_start = time.perf_counter()
             parsed: list[tuple[Event, BrokerMessage]] = []
             if regular:
-                parse_results = await asyncio.gather(
-                    *[
-                        _process_event_cpu(
-                            m.value.decode("utf-8"), m, cluster_name, broker_kind
-                        )
-                        for m in regular
-                    ]
-                )
+                parse_results = [
+                    _process_event_sync(
+                        m.value.decode("utf-8"), m, cluster_name, broker_kind
+                    )
+                    for m in regular
+                ]
                 parsed = list(zip(parse_results, regular))
+            parse_ms = (time.perf_counter() - parse_start) * 1000
+            _log_phase("parse_cpu_pool", parse_ms / 1000, len(regular))
 
             # ---- Sequential per-event routing (filter, quota, batch) ----
+            route_start = time.perf_counter()
             for event, msg in parsed:
                 data = msg.value.decode("utf-8")
                 current_event: Event | None = event
@@ -322,6 +365,7 @@ async def _message_loop(
                                 len(batch) >= batch_size
                                 or batch_elapsed >= batch_timeout
                             ):
+                                batch_start = time.perf_counter()
                                 batch_processed = await _process_batch(
                                     batch,
                                     consumer.ack_batch,  # type: ignore[union-attr,attr-defined]
@@ -333,6 +377,8 @@ async def _message_loop(
                                     consumer_group,
                                     broker_kind,
                                 )
+                                batch_ms = (time.perf_counter() - batch_start) * 1000
+                                _log_phase("batch_persist", batch_ms / 1000, len(batch))
                                 if not batch_processed:
                                     raise ConsumerStopRequested(
                                         "Batch processing aborted before ack."
@@ -401,6 +447,9 @@ async def _message_loop(
                         raise ConsumerStopRequested(
                             "DLQ-handled message could not be acknowledged."
                         )
+
+                route_ms = (time.perf_counter() - route_start) * 1000
+                _log_phase("route_sequential", route_ms / 1000, len(parsed))
 
     finally:
         pump_task.cancel()

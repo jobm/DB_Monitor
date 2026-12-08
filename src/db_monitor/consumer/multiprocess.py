@@ -15,11 +15,13 @@ N-way consumption parallelism without deploying additional pods.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import multiprocessing as mp
 import os
 import signal
 import sys
+from datetime import datetime
 from multiprocessing.context import BaseContext
 from typing import Any, Callable, cast
 
@@ -54,6 +56,16 @@ def _worker_entry(
     Re-initializes the DB engine for this process, then runs
     ``consumer_task`` until ``stop_event`` is set or the loop exits.
     """
+    # Configure logging in the worker process (spawn children do not inherit
+    # the parent's ``logging.basicConfig`` from main.py, so INFO-level
+    # phase instrumentation would otherwise be suppressed).
+    _worker_handler = logging.StreamHandler(sys.stdout)
+    _worker_handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s %(message)s"
+        )
+    )
+    logging.basicConfig(level=logging.INFO, handlers=[_worker_handler])
 
     async def _run() -> None:
         # Re-init DB engine so this process owns its connection pool.

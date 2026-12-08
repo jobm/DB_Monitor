@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db_monitor.core.models import ColumnChange, MonitoredColumn
+from db_monitor.core.models import ColumnChange
 from db_monitor.ingestion.pg_copy import asyncpg_connection, jsonb
 
 _STAGING_TABLE = "column_changes_batch_staging"
@@ -24,7 +23,7 @@ _CHANGE_COLUMNS: tuple[str, ...] = (
 )
 
 _CREATE_STAGING_SQL = f"""
-CREATE TEMP TABLE {_STAGING_TABLE} (
+CREATE TEMP TABLE IF NOT EXISTS {_STAGING_TABLE} (
     event_id integer,
     table_id integer,
     column_id integer,
@@ -33,8 +32,10 @@ CREATE TEMP TABLE {_STAGING_TABLE} (
     old_value jsonb,
     new_value jsonb,
     changed_at timestamptz
-) ON COMMIT DROP
+)
 """
+
+_TRUNCATE_STAGING_SQL = f"TRUNCATE TABLE {_STAGING_TABLE}"
 
 _INSERT_FROM_STAGING_SQL = f"""
 INSERT INTO column_changes ({", ".join(_CHANGE_COLUMNS)})
@@ -61,16 +62,29 @@ async def copy_column_changes(
     session: AsyncSession,
     changes: list[ColumnChange],
 ) -> None:
-    """COPY derived ``column_changes`` rows and insert them in one statement."""
+    """COPY derived ``column_changes`` rows and insert them in one statement.
+
+    The staging table is created with ``IF NOT EXISTS`` and truncated between
+    batches, avoiding the ``ON COMMIT DROP`` recreation overhead. All SQL is
+    executed through the raw asyncpg connection to bypass SQLAlchemy text()
+    compilation overhead per statement.
+    """
     if not changes:
         return
 
     records = [_change_record(change) for change in changes]
-    await session.execute(text(_CREATE_STAGING_SQL))
     driver_connection = await asyncpg_connection(session)
+
+    # Create and truncate as separate statements (asyncpg executes one
+    # statement per call). Temp table persists across transactions within a
+    # session (no ON COMMIT DROP).
+    await driver_connection.execute(_CREATE_STAGING_SQL)
+    await driver_connection.execute(_TRUNCATE_STAGING_SQL)
+
     await driver_connection.copy_records_to_table(
         _STAGING_TABLE,
         records=records,
         columns=list(_CHANGE_COLUMNS),
     )
-    await session.execute(text(_INSERT_FROM_STAGING_SQL))
+
+    await driver_connection.execute(_INSERT_FROM_STAGING_SQL)
