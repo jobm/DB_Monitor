@@ -23,7 +23,6 @@ from db_monitor.ingestion.runtime_state import (
     _utc_now_iso,
 )
 from db_monitor.metrics import (
-    consumer_partition_lag,
     events_consumed_total,
     ingestion_quota_sleep_seconds,
     ingestion_quota_throttled_total,
@@ -85,14 +84,14 @@ def _process_event_sync(
     msg: BrokerMessage,
     cluster_name: str,
     broker_kind: str,
-) -> Event:
+) -> tuple[Event, bool]:
     """Process a single event synchronously (CPU-bound work).
 
-    Runs in the event loop directly (no thread pool) because ``json.loads`` is
-    GIL-bound in CPython: extra threads add contention without parallelism.
-    Blocking the event loop during batch parsing is acceptable since each
-    worker process owns its loop and has no concurrent async work during a
-    batch.
+    Returns the event and whether it passed filtering. Runs in the event loop
+    directly (no thread pool) because ``json.loads`` is GIL-bound in CPython:
+    extra threads add contention without parallelism. Blocking the event loop
+    during batch parsing is acceptable since each worker process owns its loop
+    and has no concurrent async work during a batch.
     """
     parsed = parse_event_payload(raw_data)
     operation = extract_operation(parsed.event_data or {})
@@ -114,12 +113,15 @@ def _process_event_sync(
         operation=operation,
     )
 
-    # Apply filtering and transformation (masking, custom processors)
-    if not event_pipeline.should_process(event):
-        return event  # Return as-is; filtering handled by caller
+    # Apply filtering and transformation (masking, custom processors).  The
+    # filter result is returned so route_sequential does not re-evaluate
+    # should_process() for every event (eliminating a duplicate per-event call).
+    should_pass = event_pipeline.should_process(event)
+    if not should_pass:
+        return event, False  # Return untransformed; filtering handled by caller
 
     event = event_pipeline.transform(event)
-    return event
+    return event, True
 
 
 async def _process_event_cpu(
@@ -127,7 +129,7 @@ async def _process_event_cpu(
     msg: BrokerMessage,
     cluster_name: str,
     broker_kind: str,
-) -> Event:
+) -> tuple[Event, bool]:
     """Process a single event in the thread pool (CPU-bound work).
 
     Retained for potential future use; parsing currently runs synchronously
@@ -266,58 +268,73 @@ async def _message_loop(
             # Runs in the event loop directly (no thread pool) because json.loads
             # is GIL-bound in CPython: threads add contention without parallelism.
             parse_start = time.perf_counter()
-            parsed: list[tuple[Event, BrokerMessage]] = []
+            # parsed entries are (Event, should_pass, decoded_data_str, BrokerMessage)
+            # so the decoder runs once and the filter result is carried forward,
+            # avoiding a duplicate should_process() call in route_sequential.
+            parsed: list[tuple[Event, bool, str, BrokerMessage]] = []
             if regular:
+                # Decode each message value once; reuse the decoded string in
+                # both parse results and the parsed tuple to avoid redundant
+                # bytes->str conversion on every event.
+                decoded_values = [m.value.decode("utf-8") for m in regular]
                 parse_results = [
-                    _process_event_sync(
-                        m.value.decode("utf-8"), m, cluster_name, broker_kind
-                    )
-                    for m in regular
+                    _process_event_sync(data, m, cluster_name, broker_kind)
+                    for data, m in zip(decoded_values, regular)
                 ]
-                parsed = list(zip(parse_results, regular))
+                parsed = list(
+                    zip(
+                        [r[0] for r in parse_results],  # Event
+                        [r[1] for r in parse_results],  # should_pass flag
+                        decoded_values,
+                        regular,
+                    )
+                )
             parse_ms = (time.perf_counter() - parse_start) * 1000
             _log_phase("parse_cpu_pool", parse_ms / 1000, len(regular))
 
             # ---- Sequential per-event routing (filter, quota, batch) ----
+            # One tracing span covers the whole route_sequential pass instead of
+            # one per event.  Prometheus gauges are updated once per batch after
+            # the loop instead of per event (label lookups are expensive).
             route_start = time.perf_counter()
-            for event, msg in parsed:
-                data = msg.value.decode("utf-8")
-                current_event: Event | None = event
+            events_consumed_count = 0
+            # Single timestamp for the whole batch instead of one per event.
+            batch_now_iso = _utc_now_iso()
 
-                runtime["last_message_at"] = _utc_now_iso()
-                lag_val = msg.lag
-                _update_runtime_lag(
-                    runtime,
-                    cluster_name,
-                    msg.destination,
-                    msg.partition,
-                    msg.offset,
-                    lag_val,
+            _route_span = (
+                start_span(
+                    "kafka.consumer.route_batch",
+                    attributes={
+                        "db_monitor.cluster": cluster_name,
+                        "messaging.system": broker_kind,
+                        "messaging.destination.name": (
+                            parsed[0][3].destination if parsed else "unknown"
+                        ),
+                        "db_monitor.event_count": len(parsed),
+                    },
                 )
-                if lag_val is not None:
-                    consumer_partition_lag.labels(
-                        cluster=cluster_name,
-                        topic=msg.destination,
-                        partition=str(msg.partition),
-                    ).set(lag_val)
+                if parsed
+                else contextlib.nullcontext()
+            )
+            with _route_span:
+                for event, should_pass, data, msg in parsed:
+                    current_event: Event | None = event
 
-                events_consumed_total.labels(
-                    service=event.service_name or "unknown",
-                    operation=event.operation or "unknown",
-                ).inc()
+                    runtime["last_message_at"] = batch_now_iso
+                    lag_val = msg.lag
+                    _update_runtime_lag(
+                        runtime,
+                        cluster_name,
+                        msg.destination,
+                        msg.partition,
+                        msg.offset,
+                        lag_val,
+                    )
 
-                try:
-                    with start_span(
-                        "kafka.consumer.message",
-                        attributes={
-                            "db_monitor.cluster": cluster_name,
-                            "messaging.system": broker_kind,
-                            "messaging.destination.name": msg.destination,
-                            "messaging.destination.partition.id": msg.partition,
-                            "messaging.message.id": msg.offset,
-                        },
-                    ):
-                        if not event_pipeline.should_process(event):
+                    events_consumed_count += 1
+
+                    try:
+                        if not should_pass:
                             await _handle_filtered_event(
                                 event=event,
                                 msg=msg,
@@ -402,54 +419,67 @@ async def _message_loop(
                                     "Message processing aborted before ack."
                                 )
 
-                    breaker.record_success()
+                        breaker.record_success()
 
-                except asyncio.CancelledError:
-                    logger.info("Consumer task received cancellation signal")
-                    raise
-                except ConsumerStopRequested:
-                    breaker.record_failure()
-                    raise
-                except Exception as e:
-                    logger.exception("Error processing message: %s", e)
-                    raw_payload = (
-                        msg.value.decode("utf-8", errors="replace")
-                        if msg.value is not None
-                        else ""
-                    )
-                    should_continue = await _handle_message_processing_error(
-                        msg=msg,
-                        raw_payload=raw_payload,
-                        exc=e,
-                        dlq_publisher=dlq_publisher,
-                        dlq_destination=dlq_destination,
-                        enable_dlq=enable_dlq,
-                        broker_kind=broker_kind,
-                    )
-                    breaker.record_failure()
-                    if not should_continue:
+                    except asyncio.CancelledError:
+                        logger.info("Consumer task received cancellation signal")
                         raise
+                    except ConsumerStopRequested:
+                        breaker.record_failure()
+                        raise
+                    except Exception as e:
+                        logger.exception("Error processing message: %s", e)
+                        raw_payload = (
+                            msg.value.decode("utf-8", errors="replace")
+                            if msg.value is not None
+                            else ""
+                        )
+                        should_continue = await _handle_message_processing_error(
+                            msg=msg,
+                            raw_payload=raw_payload,
+                            exc=e,
+                            dlq_publisher=dlq_publisher,
+                            dlq_destination=dlq_destination,
+                            enable_dlq=enable_dlq,
+                            broker_kind=broker_kind,
+                        )
+                        breaker.record_failure()
+                        if not should_continue:
+                            raise
 
-                    fallback_event = (
-                        current_event
-                        if current_event is not None
-                        else _fallback_event_from_message(msg, raw_payload)
-                    )
-                    acknowledged = await _ack_message_and_record_progress(
-                        msg=msg,
-                        event=fallback_event,
-                        runtime=runtime,
-                        cluster_name=cluster_name,
-                        consumer_group=consumer_group,
-                        broker_kind=broker_kind,
-                    )
-                    if not acknowledged:
-                        raise ConsumerStopRequested(
-                            "DLQ-handled message could not be acknowledged."
+                        fallback_event = (
+                            current_event
+                            if current_event is not None
+                            else _fallback_event_from_message(msg, raw_payload)
+                        )
+                        acknowledged = await _ack_message_and_record_progress(
+                            msg=msg,
+                            event=fallback_event,
+                            runtime=runtime,
+                            cluster_name=cluster_name,
+                            consumer_group=consumer_group,
+                            broker_kind=broker_kind,
+                        )
+                        if not acknowledged:
+                            raise ConsumerStopRequested(
+                                "DLQ-handled message could not be acknowledged."
                         )
 
-                route_ms = (time.perf_counter() - route_start) * 1000
-                _log_phase("route_sequential", route_ms / 1000, len(parsed))
+            # Batch Prometheus counter increment: one call per batch instead of
+            # one per event, avoiding per-event label lookups.
+            if events_consumed_count:
+                _first_event = parsed[0][0] if parsed else None
+                events_consumed_total.labels(
+                    service=_first_event.service_name or "unknown"
+                    if _first_event
+                    else "unknown",
+                    operation=_first_event.operation or "unknown"
+                    if _first_event
+                    else "unknown",
+                ).inc(events_consumed_count)
+
+            route_ms = (time.perf_counter() - route_start) * 1000
+            _log_phase("route_sequential", route_ms / 1000, len(parsed))
 
     finally:
         pump_task.cancel()

@@ -9,6 +9,11 @@ from db_monitor.ingestion.source_metadata import extract_source_coordinates
 from db_monitor.schema.columns import extract_column_definitions
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+# Cache: table_id -> frozenset of known column names. Avoids re-extracting
+# and re-deduplicating column definitions for tables already seen in a prior
+# batch within the same worker process.
+_column_cache: dict[int, frozenset[str]] = {}
+
 
 async def process_events_batch(
     events: list[Event],
@@ -133,14 +138,20 @@ async def process_events_batch(
         if table_key is None or table_key not in table_id_map:
             result[event_id] = None
             continue
-        result[event_id] = table_id_map[table_key]
+        table_id = table_id_map[table_key]
+        result[event_id] = table_id
+        # Skip column extraction if all columns for this table are already cached.
+        if table_id in _column_cache:
+            continue
         discovered_event = event_by_id.get(event_id)
         if discovered_event is None or not discovered_event.event_data:
             continue
         column_defs = extract_column_definitions(discovered_event.event_data)
         if column_defs:
             existing = table_columns.setdefault(table_key, [])
-            seen = {c["column_name"] for c in existing}
+            seen = {c["column_name"] for c in existing} | _column_cache.get(
+                table_id, frozenset()
+            )
             for col_def in column_defs:
                 if col_def["column_name"] not in seen:
                     existing.append(col_def)
@@ -160,5 +171,8 @@ async def process_events_batch(
                 index_elements=["table_id", "column_name"],
             )
             await session.execute(col_stmt)
+            _column_cache[table_id] = frozenset(
+                c["column_name"] for c in column_defs
+            )
 
     return result, list(table_keys.keys()), table_id_map

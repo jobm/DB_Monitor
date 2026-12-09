@@ -157,8 +157,13 @@ class EventPipeline:
             if event.event_type in self.config.ignored_event_types:
                 return False
 
-        # 2. Table Filtering
-        if event.event_data and isinstance(event.event_data, dict):
+        # 2. Table Filtering — skip source-coordinate extraction entirely when
+        # neither allowed_tables nor ignored_tables is configured; the result
+        # would be unused and traversing the event_data dict is pure overhead.
+        _has_table_filters = bool(
+            self.config.allowed_tables or self.config.ignored_tables
+        )
+        if event.event_data and isinstance(event.event_data, dict) and _has_table_filters:
             source_coordinates = extract_source_coordinates(event.event_data)
             if source_coordinates is not None:
                 candidate_tables = source_coordinates.table_filter_names()

@@ -7,7 +7,7 @@ efficiently.
 
 from __future__ import annotations
 
-import json
+import orjson
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -85,8 +85,8 @@ def parse_event_payload(raw_payload: str) -> ParsedEvent:
     now = datetime.now(timezone.utc)
 
     try:
-        payload = json.loads(raw_payload)
-    except json.JSONDecodeError:
+        payload = orjson.loads(raw_payload)
+    except orjson.JSONDecodeError:
         return ParsedEvent(
             event_type=VAL_UNPARSED,
             event_time=now,

@@ -33,24 +33,19 @@ def _update_runtime_lag(
     The broker-side lag is refreshed separately (``_refresh_runtime_lag``);
     the per-message value is only a stale fetch-time estimate and is used
     purely to keep the highwater watermark for commit-lag metrics.
+
+    Mutates ``runtime`` in place (no dict copy per call) to avoid O(n)
+    overhead per event on the highwater partition map.
     """
     if lag_value is None:
         return
 
     lag_key = f"{cluster_name}:{destination}:{partition}"
-    # Only track the shared highwater watermark here. Lag is refreshed from
-    # broker end offsets: per-message values come from a cached fetch response
-    # and under-report how far behind the consumer really is.
-    highwater_by_partition = dict(
-        cast(dict[str, int], runtime.get("highwater_by_partition") or {})
+    highwater_by_partition: dict[str, int] = (
+        cast(dict[str, int], runtime.get("highwater_by_partition")) or {}
     )
     highwater_by_partition[lag_key] = offset + lag_value + 1
     runtime["highwater_by_partition"] = highwater_by_partition
-    consumer_current_offset.labels(
-        cluster=cluster_name,
-        topic=destination,
-        partition=str(partition),
-    ).set(offset)
 
 
 def _refresh_runtime_lag(

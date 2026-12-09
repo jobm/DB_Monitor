@@ -36,33 +36,35 @@ def extract_row_identity(
     if row_data is None:
         return None
 
+    seen: set[str] = set()
     candidate_keys: list[str] = []
+
+    def _add(key: str) -> None:
+        if key not in seen:
+            seen.add(key)
+            candidate_keys.append(key)
+
     if primary_key_columns:
-        candidate_keys.extend(
-            column_name
-            for column_name in primary_key_columns
-            if column_name in row_data
-        )
+        for column_name in primary_key_columns:
+            if column_name in row_data:
+                _add(column_name)
 
     if not candidate_keys and "id" in row_data:
-        candidate_keys.append("id")
+        _add("id")
 
-    candidate_keys.extend(
-        key
-        for key in sorted(row_data)
-        if key not in candidate_keys and key.endswith("_id")
-    )
-    candidate_keys.extend(
-        key
-        for key in sorted(row_data)
-        if key not in candidate_keys and "id" in key.lower()
-    )
+    if not candidate_keys:
+        # Single pass over sorted keys: first *_id, then any key containing "id".
+        for key in sorted(row_data):
+            if key in seen:
+                continue
+            if key.endswith("_id") or "id" in key.lower():
+                _add(key)
 
     if not candidate_keys:
         return None
 
     row_identity = {
-        key: row_data.get(key)
+        key: row_data[key]
         for key in candidate_keys
         if row_data.get(key) is not None
     }

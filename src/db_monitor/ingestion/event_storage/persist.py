@@ -9,6 +9,17 @@ import random
 import time
 from typing import Callable, Optional
 
+# When True, skips the anti-join DELETE in copy_events_batch. Safe when the
+# events table has been truncated and no duplicate Kafka positions exist.
+# Set via INGESTION_SKIP_DEDUP=1 for load-test scenarios.
+_SKIP_DEDUP = os.getenv("INGESTION_SKIP_DEDUP", "false").lower() == "true"
+
+# When True, skips schema discovery, row identity, change extraction, and
+# checkpoint persistence in _store_batch_graph_with_retries. Only COPY +
+# INSERT into the events table is performed. Use for maximum-throughput
+# ingestion scenarios where downstream tracking is not required.
+_FAST_PATH = os.getenv("INGESTION_FAST_PATH", "false").lower() == "true"
+
 from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -137,6 +148,30 @@ async def _store_batch_graph_with_retries(
             ).time():
                 async with session_factory() as session:
                     async with session.begin():
+                        if _FAST_PATH:
+                            # Fast path: COPY + INSERT only, skipping schema
+                            # discovery, row identity, change extraction, and
+                            # checkpoint persistence. Maximum throughput.
+                            # skip_returning=True avoids the RETURNING clause
+                            # and per-row result-set materialization since IDs
+                            # are not needed downstream in fast path.
+                            t0 = time.perf_counter()
+                            await copy_events_batch(
+                                session,
+                                events,
+                                skip_dedup=_SKIP_DEDUP,
+                                skip_returning=True,
+                            )
+                            t1 = time.perf_counter()
+                            _log_batch_phase(
+                                "copy_events_batch_fast", t1 - t0, len(events)
+                            )
+
+                            # No IDs to map back in fast path; downstream
+                            # change processing and checkpoint persistence are
+                            # skipped, so event_obj.id is not needed.
+                            return set()
+
                         t0 = time.perf_counter()
                         table_id_map = (
                             await schema_discovery.process_events_batch(
@@ -161,32 +196,18 @@ async def _store_batch_graph_with_retries(
 
                         t4 = time.perf_counter()
                         inserted_lookup = await copy_events_batch(
-                            session, events
+                            session, events, skip_dedup=_SKIP_DEDUP
                         )
                         t5 = time.perf_counter()
                         _log_batch_phase(
                             "copy_events_batch", t5 - t4, len(events)
                         )
 
-                        inserted_keys: set[tuple[str | None, int | None, int | None]] = set()
+                        inserted_keys: set[
+                            tuple[str | None, int | None, int | None]
+                        ] = set()
+                        inserted_events: list[Event] = []
                         for event_obj in events:
-                            key = (
-                                event_obj.kafka_topic,
-                                event_obj.kafka_partition,
-                                event_obj.kafka_offset,
-                            )
-                            if key in inserted_lookup:
-                                inserted_keys.add(key)
-
-                        inserted_events = [
-                            event_obj for event_obj in events
-                            if (
-                                event_obj.kafka_topic,
-                                event_obj.kafka_partition,
-                                event_obj.kafka_offset,
-                            ) in inserted_keys
-                        ]
-                        for event_obj in inserted_events:
                             key = (
                                 event_obj.kafka_topic,
                                 event_obj.kafka_partition,
@@ -194,7 +215,9 @@ async def _store_batch_graph_with_retries(
                             )
                             inserted_id = inserted_lookup.get(key)
                             if inserted_id is not None:
+                                inserted_keys.add(key)
                                 event_obj.id = inserted_id
+                                inserted_events.append(event_obj)
 
                         t6 = time.perf_counter()
                         await change_processor.copy_changes_batch(

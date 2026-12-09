@@ -49,6 +49,7 @@ dependencies = [
   "redis>=5.2.1",
   "sqlalchemy[asyncio]==2.0.25",
   "uvicorn[standard]>=0.41.0",
+  "orjson>=3.13.0",
 ]
 
 [project.urls]
