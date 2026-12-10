@@ -57,8 +57,19 @@ def _make_kafka_event(raw_payload: str) -> Event:
 # ── _mask_dlq_payload unit tests ───────────────────────────────────
 
 
-def test_mask_dlq_payload_masks_pii_fields() -> None:
+def test_mask_dlq_payload_masks_pii_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """_mask_dlq_payload must replace PII fields with ***MASKed***."""
+    # Explicitly configure mask fields so the test is hermetic and does not
+    # depend on ambient TRANSFORM_MASK_FIELDS (e.g. an empty value loaded
+    # from .env via load_dotenv would wipe the defaults).
+    monkeypatch.setenv("TRANSFORM_MASK_FIELDS", "password,secret,token,credit_card")
+    monkeypatch.setattr(
+        event_pipeline_module.event_pipeline,
+        "config",
+        event_pipeline_module.EventPipelineConfig(),
+    )
     payload = json.dumps(
         {"id": 1, "password": "secret123", "credit_card": "4111-1111"}
     )
@@ -106,6 +117,15 @@ def test_mask_dlq_payload_invalid_json_returns_placeholder() -> None:
 @pytest.mark.asyncio
 async def test_send_to_dlq_masks_raw_payload_before_persist(monkeypatch):
     """send_to_dlq must mask raw_payload before calling _persist_dead_letter_event."""
+    # Explicitly configure mask fields so the test is hermetic and does not
+    # depend on ambient TRANSFORM_MASK_FIELDS (e.g. an empty value loaded
+    # from .env via load_dotenv would wipe the defaults).
+    monkeypatch.setenv("TRANSFORM_MASK_FIELDS", "password,secret,token,credit_card")
+    monkeypatch.setattr(
+        event_pipeline_module.event_pipeline,
+        "config",
+        event_pipeline_module.EventPipelineConfig(),
+    )
     captured: dict[str, object] = {}
 
     async def fake_persist(
