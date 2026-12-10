@@ -21,11 +21,13 @@ import multiprocessing as mp
 import os
 import signal
 import sys
+import threading
 from datetime import datetime
 from multiprocessing.context import BaseContext
 from typing import Any, Callable, cast
 
 from db_monitor.consumer.config import ConsumerConfig
+from db_monitor.consumer.partition_monitor import PartitionChange
 from db_monitor.core.config import settings
 from db_monitor.extensions import reinit_engine
 
@@ -163,8 +165,19 @@ class MultiProcessConsumer:
         self._stop_events: list[mp.synchronize.Event] = []
         self._ctx: BaseContext = mp.get_context(_DEFAULT_START_METHOD)
 
+        # Partition-change monitor lifecycle (background thread).
+        self._monitor_thread: threading.Thread | None = None
+        self._monitor_stop = threading.Event()
+
     def start(self) -> None:
-        """Spawn and start all worker processes."""
+        """Spawn workers and start the partition-change monitor.
+
+        When ``worker_count <= 1`` this is single-process mode: no workers
+        are spawned and no monitor is started.  Otherwise workers are
+        spawned with the current partition assignment and a background
+        thread begins polling for partition changes so that workers can be
+        rebalanced when topics gain or lose partitions.
+        """
         if self.worker_count <= 1:
             logger.info(
                 "Multi-process consumer: worker_count=%d, single-process "
@@ -173,6 +186,16 @@ class MultiProcessConsumer:
             )
             return
 
+        self._spawn_workers()
+        self._start_monitor()
+
+    def _spawn_workers(self) -> None:
+        """Spawn worker processes for each worker index.
+
+        Each worker receives the current ``topic_partitions`` assignment
+        and shards it internally via ``consumer_task`` (``partition %
+        worker_count == worker_index``).
+        """
         logger.info(
             "Spawning %d consumer worker processes for cluster '%s'",
             self.worker_count,
@@ -212,6 +235,11 @@ class MultiProcessConsumer:
             self._stop_events.append(stop_event)
 
     def stop(self, timeout: float = 30.0) -> None:
+        """Stop the partition monitor and all worker processes."""
+        self._stop_monitor()
+        self._stop_workers(timeout=timeout)
+
+    def _stop_workers(self, timeout: float = 30.0) -> None:
         """Signal all workers to stop and wait for them to exit."""
         if not self._processes:
             return
@@ -253,6 +281,134 @@ class MultiProcessConsumer:
 
         self._processes.clear()
         self._stop_events.clear()
+
+    # ------------------------------------------------------------------
+    # Partition-change monitor
+    # ------------------------------------------------------------------
+
+    def _start_monitor(self) -> None:
+        """Start the partition-change detection loop in a background thread.
+
+        Only started when explicit ``topic_partitions`` are configured;
+        topic-based subscription (no ``topic_partitions``) relies on Kafka
+        consumer-group rebalancing instead.
+        """
+        if not self.config.topic_partitions:
+            return
+        self._monitor_stop.clear()
+        self._monitor_thread = threading.Thread(
+            target=self._run_monitor,
+            daemon=True,
+            name=f"db-monitor-partition-monitor-{self.cluster_name}",
+        )
+        self._monitor_thread.start()
+
+    def _stop_monitor(self) -> None:
+        """Signal the monitor thread to stop and wait for it to exit."""
+        self._monitor_stop.set()
+        if self._monitor_thread is not None:
+            self._monitor_thread.join(timeout=10.0)
+            self._monitor_thread = None
+
+    def _run_monitor(self) -> None:
+        """Entry point for the monitor background thread.
+
+        Runs the async partition-change detector in this thread's event
+        loop until ``_monitor_stop`` is set.
+        """
+        asyncio.run(self._monitor_async())
+
+    async def _monitor_async(self) -> None:
+        """Run the partition-change detector until stopped.
+
+        The detector polls broker metadata on an interval and invokes
+        ``_on_partition_change`` whenever the partition set differs from
+        the last-known assignment.
+        """
+        from db_monitor.consumer.partition_monitor import (
+            PartitionChangeDetector,
+        )
+
+        detector = PartitionChangeDetector(
+            bootstrap_servers=self.config.bootstrap_servers or [],
+            topic_partitions=dict(self.config.topic_partitions or {}),
+            security_kwargs=self._build_security_kwargs(),
+            on_change=self._on_partition_change,
+        )
+        await detector.start()
+        try:
+            while not self._monitor_stop.is_set():
+                await asyncio.sleep(1.0)
+        finally:
+            await detector.stop()
+
+    async def _on_partition_change(
+        self, changes: list[PartitionChange]
+    ) -> None:
+        """Callback invoked by the detector when partitions change.
+
+        Runs in the monitor thread's asyncio event loop.  Stops the
+        current workers, rediscover partitions from the broker, and
+        restarts workers with the new assignment.
+        """
+        logger.warning(
+            "Partition change detected; rebalancing consumer workers: %s",
+            changes,
+        )
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._stop_workers)
+        await self._rebalance_workers_async()
+
+    async def _rebalance_workers_async(self) -> None:
+        """Rediscover partitions and restart workers (async context)."""
+        from db_monitor.consumer.partition_monitor import (
+            discover_topic_partitions,
+        )
+        from db_monitor.lifespan import _active_worker_count
+
+        new_partitions = await discover_topic_partitions(
+            bootstrap_servers=self.config.bootstrap_servers or [],
+            topics=list(self.config.topics or []),
+            security_kwargs=self._build_security_kwargs(),
+        )
+
+        if not new_partitions:
+            logger.warning(
+                "Partition rebalance: no topics found on broker; "
+                "workers remain stopped",
+            )
+            return
+
+        # Update config with the discovered partition assignment.
+        self.config.topic_partitions = new_partitions
+
+        # Recalculate how many workers can actually do work.
+        new_worker_count = max(
+            1, min(self.worker_count, max_workers(new_partitions))
+        )
+        new_worker_count = _active_worker_count(new_partitions, new_worker_count)
+        self.worker_count = new_worker_count
+
+        # Spawn new workers with the new assignment (sync multiprocessing
+        # calls offloaded to the executor so the event loop is not blocked).
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._spawn_workers)
+
+        logger.info(
+            "Partition rebalance complete: %d workers for %d topics",
+            self.worker_count,
+            len(new_partitions),
+        )
+
+    def _build_security_kwargs(self) -> dict[str, object]:
+        """Build Kafka security kwargs for partition discovery.
+
+        Delegates to the shared builder in ``partition_monitor`` so the
+        consumer and discovery client use identical security settings.
+        """
+        from db_monitor.consumer.partition_monitor import build_security_kwargs
+
+        return build_security_kwargs()
 
     @property
     def is_running(self) -> bool:
