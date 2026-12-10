@@ -14,11 +14,28 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
+import db_monitor.core.config as _config_module
 from db_monitor.core.models import Event
 from db_monitor.ingestion.event_storage.persist import (
     _store_batch_graph_with_retries,
 )
 from db_monitor.ingestion.pg_copy import jsonb
+
+
+@pytest.fixture(autouse=True)
+def _encryption_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Checkpoint persistence requires an encryption key; provide one for tests.
+
+    Checkpoint broker positions are encrypted at rest (Fernet + HMAC), so
+    ``_persist_checkpoints_in_session`` raises unless
+    ``settings.auth.encryption_key`` is configured. Tests in this module do not
+    run the full settings bootstrap, so monkeypatch the key directly.
+    """
+    monkeypatch.setattr(
+        _config_module.settings.auth,
+        "encryption_key",
+        "test-encryption-key-32-bytes!!",
+    )
 
 
 def _make_event(offset: int, event_time: datetime) -> Event:

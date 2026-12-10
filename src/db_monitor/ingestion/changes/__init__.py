@@ -29,9 +29,11 @@ class ChangeProcessor:
 
     def __init__(self, session_factory: Callable):
         self.session_factory = session_factory
-        # Cache: table_id -> list[MonitoredColumn]. Avoids re-querying
-        # the same table's columns on every batch at high throughput.
-        self._column_cache: dict[int, list[MonitoredColumn]] = {}
+        # Cache: table_id -> list[(column_id, column_name)]. Plain tuples
+        # avoid caching SQLAlchemy ORM instances that become detached once
+        # the session that loaded them closes, which previously raised
+        # DetachedInstanceError on the next batch that reused cached columns.
+        self._column_cache: dict[int, list[tuple[int, str]]] = {}
 
     async def process_event(self, event: Event, session=None) -> None:
         """Process an event and extract column changes."""
@@ -100,7 +102,7 @@ class ChangeProcessor:
         # Fetch audit-enabled columns once per unique table, using cache
         # to avoid re-querying the same table on every batch.
         uncached_table_ids: set[int] = set()
-        columns_by_table: dict[int, list[MonitoredColumn]] = {}
+        columns_by_table: dict[int, list[tuple[int, str]]] = {}
         for table_id in table_ids:
             cached = self._column_cache.get(table_id)
             if cached is not None:
@@ -109,15 +111,22 @@ class ChangeProcessor:
                 uncached_table_ids.add(table_id)
 
         if uncached_table_ids:
-            col_stmt = select(MonitoredColumn).where(
+            col_stmt = select(
+                MonitoredColumn.table_id,
+                MonitoredColumn.id,
+                MonitoredColumn.column_name,
+            ).where(
                 MonitoredColumn.table_id.in_(uncached_table_ids),
                 MonitoredColumn.audit_enabled.is_(True),
             )
             col_result = await session.execute(col_stmt)
-            all_columns = col_result.scalars().all()
-            for col in all_columns:
-                columns_by_table.setdefault(col.table_id, []).append(col)
-                self._column_cache.setdefault(col.table_id, []).append(col)
+            for table_id, col_id, column_name in col_result.all():
+                columns_by_table.setdefault(table_id, []).append(
+                    (col_id, column_name)
+                )
+                self._column_cache.setdefault(table_id, []).append(
+                    (col_id, column_name)
+                )
 
         # Compute all changes in memory
         all_changes: list[ColumnChange] = []
@@ -144,20 +153,16 @@ class ChangeProcessor:
                 continue
 
             columns = columns_by_table.get(table_id, [])
-            for col in columns:
-                old_val = (
-                    old_data.get(col.column_name) if old_data else None
-                )
-                new_val = (
-                    new_data.get(col.column_name) if new_data else None
-                )
+            for col_id, column_name in columns:
+                old_val = old_data.get(column_name) if old_data else None
+                new_val = new_data.get(column_name) if new_data else None
                 if old_val == new_val:
                     continue
                 all_changes.append(
                     ColumnChange(
                         event_id=event.id,
                         table_id=table_id,
-                        column_id=col.id,
+                        column_id=col_id,
                         operation=event.operation,
                         row_identity=event.row_identity,
                         old_value=old_val,
