@@ -1,4 +1,4 @@
-.PHONY: monitor-help monitor-up monitor-start monitor-up-sandbox monitor-down monitor-down-sandbox monitor-logs monitor-logs-sandbox monitor-register monitor-dev monitor-migrate monitor-test monitor-test-core monitor-test-integration monitor-test-sandbox monitor-test-sandbox-pytest monitor-test-smoke monitor-test-scale monitor-test-scale-target monitor-test-container-readyz monitor-lint monitor-lint-fix monitor-typecheck monitor-package-smoke monitor-recovery monitor-tui monitor-tui-kind monitor-tui-build monitor-port-forward monitor-port-forward-stop monitor-seed-kind monitor-api-key monitor-api-key-kind monitor-status monitor-check monitor-demo-reset monitor-demo-reset-kind monitor-demo-kind monitor-test-quota monitor-test-lifecycle test lint typecheck
+.PHONY: monitor-help monitor-up monitor-start monitor-up-sandbox monitor-down monitor-down-sandbox monitor-logs monitor-logs-sandbox monitor-register monitor-dev monitor-migrate monitor-test monitor-test-core monitor-test-integration monitor-test-sandbox monitor-test-sandbox-pytest monitor-test-smoke monitor-test-scale monitor-test-scale-target monitor-test-container-readyz monitor-lint monitor-lint-fix monitor-typecheck monitor-package-smoke monitor-recovery monitor-tui monitor-tui-kind monitor-tui-build monitor-port-forward monitor-port-forward-stop monitor-seed-kind monitor-api-key monitor-api-key-kind monitor-status monitor-check monitor-demo-reset monitor-demo-reset-kind monitor-demo-kind monitor-test-quota monitor-test-lifecycle monitor-stop monitor-restart test lint typecheck
 
 PODMAN_COMPOSE ?= $(shell command -v podman-compose 2>/dev/null || echo "docker compose")
 
@@ -250,4 +250,66 @@ monitor-docs-serve: ## Serve the MkDocs documentation site locally
 	uv run --group dev mkdocs serve
 
 monitor-docs-deploy: ## Deploy the MkDocs documentation site to GitHub Pages
+
+# --- Local (non-Compose) DB Monitor server lifecycle ---
+# Starts db-monitor-serve directly on the host. .env is loaded automatically
+# by db_monitor.core.config (load_dotenv) on import, so CONSUMER_WORKERS=6
+# and other .env settings take effect without extra configuration.
+#
+# Stop: graceful SIGTERM (lets uvicorn run lifespan shutdown and close the
+# multiprocess consumer workers), with a SIGKILL fallback for stragglers and
+# zombie spawn_main worker processes. A PID file tracks the server we start;
+# pkill is only a safety net for manually-started servers.
+# Restart: stop, confirm port 8000 is released, start in the background
+# (nohup) and wait for the /healthz liveness probe.
+
+MONITOR_PID_FILE := .db-monitor.pid
+MONITOR_LOG_FILE := .db-monitor.log
+MONITOR_PORT := 8000
+# Graceful-shutdown grace period (seconds) before escalating to SIGKILL.
+MONITOR_STOP_GRACE_SECONDS := 15
+
+.PHONY: monitor-stop monitor-restart
+
+monitor-stop: ## Stop a locally running db-monitor-serve (SIGTERM, then SIGKILL fallback)
+	@if [ -f "$(MONITOR_PID_FILE)" ] && kill -0 "$$(cat "$(MONITOR_PID_FILE)")" 2>/dev/null; then \
+		echo "Stopping db-monitor-serve (pid $$(cat "$(MONITOR_PID_FILE)")) ..."; \
+		kill -TERM "$$(cat "$(MONITOR_PID_FILE)")" 2>/dev/null || true; \
+		for i in $$(seq 1 $$(( $(MONITOR_STOP_GRACE_SECONDS) * 2 ))); do \
+			if ! kill -0 "$$(cat "$(MONITOR_PID_FILE)")" 2>/dev/null; then \
+				echo "Stopped gracefully."; break; \
+			fi; \
+			sleep 0.5; \
+		done; \
+		if kill -0 "$$(cat "$(MONITOR_PID_FILE)")" 2>/dev/null; then \
+			echo "Still alive after $(MONITOR_STOP_GRACE_SECONDS)s; sending SIGKILL..."; \
+			kill -KILL "$$(cat "$(MONITOR_PID_FILE)")" 2>/dev/null || true; \
+		fi; \
+		rm -f "$(MONITOR_PID_FILE)"; \
+	else \
+		echo "No pid file at $(MONITOR_PID_FILE)."; \
+	fi
+	@# [d]b_monitor matches real processes but not this shell's own command line.
+	@pkill -TERM -f "[d]b_monitor.asgi:app" 2>/dev/null || true
+	@sleep 1
+	@pkill -KILL -f "[d]b_monitor.asgi:app" 2>/dev/null || true
+	@# Reap zombie consumer worker processes left by the multiprocess spawn context.
+	@pkill -KILL -f "[s]pawn_main" 2>/dev/null || true
+	@echo "db-monitor stopped."
+
+monitor-restart: monitor-stop ## Restart db-monitor-serve cleanly on port $(MONITOR_PORT) with .env settings
+	@echo "Waiting for port $(MONITOR_PORT) to be released..."
+	@while curl -fsS http://localhost:$(MONITOR_PORT)/healthz >/dev/null 2>&1; do sleep 1; done
+	@echo "Starting db-monitor-serve on port $(MONITOR_PORT) (consumer workers from CONSUMER_WORKERS=.env)..."
+	@nohup uv run db-monitor-serve > "$(MONITOR_LOG_FILE)" 2>&1 & echo $$! > "$(MONITOR_PID_FILE)"
+	@echo "Waiting for /healthz on port $(MONITOR_PORT)..."
+	@for i in $$(seq 1 60); do \
+		if curl -fsS http://localhost:$(MONITOR_PORT)/healthz >/dev/null 2>&1; then \
+			echo "db-monitor restarted (pid $$(cat "$(MONITOR_PID_FILE)"), logs: $(MONITOR_LOG_FILE))."; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "ERROR: db-monitor did not become healthy on port $(MONITOR_PORT). See $(MONITOR_LOG_FILE)."; \
+	exit 1
 	uv run --group dev mkdocs gh-deploy --force
